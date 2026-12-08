@@ -29,6 +29,7 @@ const GROUPS: NavGroup[] = [
       { href: "/master/servicios-domicilio", label: "Servicios a Domicilio",       icon: "🚐" },
       { href: "/master/servicios-extras",   label: "Servicios Extras",            icon: "✨" },
       { href: "/master/recetas",            label: "Recetas",                     icon: "📝" },
+      { href: "/master/ubicaciones-rapidas", label: "Ubicaciones rápidas", icon: "📍" },
     ],
   },
   {
