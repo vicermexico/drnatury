@@ -115,8 +115,9 @@ export const REQUISITOS_TEXT = `REQUISITOS
 • NO Contar con Marcapasos
 • No estar en estado de Embarazo o en lactancia`;
 
-export const PRECIO_DURACION_TEXT = `El estudio dura de 2 a 3 minutos, más 10 a 15 minutos de consulta (el precio ya incluye consulta y estudio).
-Consultorio: $199. A domicilio: $399.`;
+export const PRECIO_TEXT = `Consultorio: $199. A domicilio: $399 (ya incluye consulta y estudio).`;
+
+export const DURACION_TEXT = `El estudio dura de 2 a 3 minutos, más 10 a 15 minutos de consulta.`;
 
 export const TRATAMIENTO_TEXT = `Nosotros damos tratamientos 100% naturales, son compuestos herbolarios. Los costos son de $350 a $490, dependiendo de lo que se necesite -- a veces ni siquiera se llega a necesitar tratamiento, porque basta con mejorar la alimentación. Eso lo vemos bien con el escaneo y en la consulta.`;
 
@@ -312,12 +313,42 @@ function esUrgencia(normalizado: string): boolean {
 const URGENCIA_TEXT = "Eso sí es bueno que lo chequen pronto con un médico o en una clínica, nada más para estar tranquilos de que todo esté bien.";
 const ORDEN_MEDICA_KEYWORDS = ["me dijo el doctor", "me indico el doctor", "me indico el medico", "me dijo el medico", "me mando a hacer", "me receto", "un tac", "hacerme un tac", "resonancia", "estudio de sangre", "analisis de sangre"];
 const PRECIO_KEYWORDS = ["cuesta", "costo", "precio", "cuanto es", "cuanto vale"];
-const DURACION_KEYWORDS = ["cuanto dura", "cuanto tarda", "cuanto tiempo", "dura el estudio", "tarda la cita", "tarda por persona"];
 const TRATAMIENTO_KEYWORDS = [
   "tratamiento", "tratamientos",
   "medicamento", "medicamentos", "medicina", "medicinas",
   "receta", "recetan", "recetas",
 ];
+
+// Otras formas de preguntar el precio, incluido un "¿cuanto?" solo. Se
+// piden palabras alrededor de "cuanto" para no confundirlo con "en cuanto
+// llegue" o "cuanto antes".
+const PRECIO_EXTRA_REGEX =
+  /\b(?:cuestan|costar\w*|cobra\w*|tarifas?|cuanto (?:sale|seria|saldria|pago|se paga|hay que pagar|voy a pagar)|cuanto (?:la|el|por la|por el) (?:consulta|estudio|escaneo|chequeo|cita|revision))\b|^(?:(?:y|pero|hola|oiga|disculpe|ok|entonces) )*(?:a |en |por )?cuanto$|\by cuanto$/;
+
+// Preguntas de duracion. No basta con "dura" o "tarda" sueltos, porque
+// aparecen en frases que no preguntan esto ("voy a tardar", "panza dura").
+const DURACION_REGEX =
+  /\b(?:duracion|cuanto es (?:el tiempo|lo que (?:dura|tarda))|(?:cuanto|que tanto) (?:tiempo )?(?:se )?(?:dur|tard|demor|dilat)\w*|(?:cuanto|que) tiempo|cuantos minutos(?! antes)|(?:dura|duran|tarda|tardan|demora|demoran) (?:la|el) (?:consulta|estudio|escaneo|chequeo|cita|revision)|(?:consulta|estudio|escaneo|chequeo|cita|revision) (?:dura|tarda|demora)|(?:tarda|demora) por persona|es (?:muy )?tardad[oa]|se (?:tarda|tardan|demora) mucho)\b/g;
+
+// Contesta solo lo que preguntaron: precio, duracion o las dos. Regresa
+// null si el mensaje no pregunta ninguna.
+function respuestaPrecioDuracion(normalizado: string): string | null {
+  // La parte de duracion se quita antes de buscar el precio, para que
+  // "cuanto es lo que dura" no cuente tambien como pregunta de precio.
+  const sinDuracion = normalizado.replace(DURACION_REGEX, " ").replace(/\s+/g, " ").trim();
+  const preguntaDuracion = sinDuracion !== normalizado;
+  const preguntaPrecio = contieneAlguna(sinDuracion, PRECIO_KEYWORDS) || PRECIO_EXTRA_REGEX.test(sinDuracion);
+  if (!preguntaPrecio) return preguntaDuracion ? DURACION_TEXT : null;
+
+  // El tratamiento tiene su propio precio: no se contesta con el de la
+  // consulta, salvo que tambien pregunten por ella.
+  let precio = PRECIO_TEXT;
+  if (contieneAlguna(normalizado, TRATAMIENTO_KEYWORDS)) {
+    const tambienConsulta = /\b(?:consulta|estudio|escaneo|chequeo|cita|revision)\b/.test(sinDuracion);
+    precio = tambienConsulta ? `${PRECIO_TEXT}\n${TRATAMIENTO_TEXT}` : TRATAMIENTO_TEXT;
+  }
+  return preguntaDuracion ? `${precio}\n${DURACION_TEXT}` : precio;
+}
 const PRONOSTICO_KEYWORDS = [
   "se me quite", "se le quite", "se te quite",
   "tendra solucion", "tiene solucion", "hay solucion",
@@ -1426,8 +1457,9 @@ async function calcularRespuestaBase(
     if (contieneAlguna(normalizado, UBICACION_KEYWORDS)) {
       return { respuesta: `${respuestaUbicacion(normalizado, ubicaciones)}\n\n${preguntaActualDelPaso(estado)}`, nuevoEstado: estado };
     }
-    if (contieneAlguna(normalizado, DURACION_KEYWORDS) || contieneAlguna(normalizado, PRECIO_KEYWORDS)) {
-      return { respuesta: `${PRECIO_DURACION_TEXT}\n\n${preguntaActualDelPaso(estado)}`, nuevoEstado: estado };
+    const infoEnAgendado = respuestaPrecioDuracion(normalizado);
+    if (infoEnAgendado) {
+      return { respuesta: `${infoEnAgendado}\n\n${preguntaActualDelPaso(estado)}`, nuevoEstado: estado };
     }
     if (contieneAlguna(normalizado, PRONOSTICO_KEYWORDS)) {
       return { respuesta: `${PRONOSTICO_TEXT}\n\n${preguntaActualDelPaso(estado)}`, nuevoEstado: estado };
@@ -1735,8 +1767,9 @@ async function calcularRespuestaBase(
 
   // 7) Preguntas de precio / duracion (ya contestadas por el texto de bienvenida,
   // pero se repiten seguido).
-  if (contieneAlguna(normalizado, DURACION_KEYWORDS) || contieneAlguna(normalizado, PRECIO_KEYWORDS)) {
-    return { respuesta: PRECIO_DURACION_TEXT, nuevoEstado: { ...estado, fase: "conversando" } };
+  const infoPrecioDuracion = respuestaPrecioDuracion(normalizado);
+  if (infoPrecioDuracion) {
+    return { respuesta: infoPrecioDuracion, nuevoEstado: { ...estado, fase: "conversando" } };
   }
 
   // Preguntas sobre el tratamiento (que dan, que costo tiene, si
