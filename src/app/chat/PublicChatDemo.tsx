@@ -87,6 +87,14 @@ function obtenerVozFemenina(): SpeechSynthesisVoice | undefined {
   return femenina ?? esVoces[0] ?? voces[0];
 }
 
+// La voz del navegador lee "$199" como "199 dolares" aunque este en
+// es-MX, asi que solo para la voz se cambia a "199 pesos" (el texto que
+// se ve en el chat no cambia). Si el precio ya traia "MXN" o "pesos"
+// despues, se absorbe para no repetirlo.
+function preciosEnPesos(texto: string): string {
+  return texto.replace(/\$\s?(\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*(?:MXN|pesos)\b)?/gi, "$1 pesos");
+}
+
 // Lee un texto en voz alta con la voz del navegador (Web Speech API /
 // SpeechSynthesis) -- igual que el dictado, no tiene ningun costo ni
 // servicio externo.
@@ -103,7 +111,7 @@ function hablar(texto: string, opts?: { alTerminar?: () => void }) {
     opts?.alTerminar?.();
     return;
   }
-  const utter = new SpeechSynthesisUtterance(texto);
+  const utter = new SpeechSynthesisUtterance(preciosEnPesos(texto));
   utter.lang = "es-MX";
   const voz = obtenerVozFemenina();
   if (voz) utter.voice = voz;
