@@ -1,5 +1,21 @@
+import type { Metadata } from "next";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { PublicChatDemo } from "./PublicChatDemo";
+
+// Tarjeta que se ve al compartir el link del chat por WhatsApp.
+const BASE_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://www.drnatury.com";
+const OG_TITULO = "Estamos fuera de horario para atenderte por WhatsApp";
+const OG_DESCRIPCION = "Pero sí podemos atenderte en el Chat de DrNatury — dale clic y chatea con nosotros";
+
+export const metadata: Metadata = {
+  openGraph: {
+    title: OG_TITULO,
+    description: OG_DESCRIPCION,
+    url: new URL("/chat", BASE_URL).toString(),
+    type: "website",
+    images: [new URL("/drnatury-og-ubicacion.png", BASE_URL).toString()],
+  },
+};
 
 // Pagina publica (sin login) para mandar aqui el trafico de los
 // anuncios de Facebook/Instagram directo al chat de DrNatury, en vez
