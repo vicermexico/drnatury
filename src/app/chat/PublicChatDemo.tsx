@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useDictado } from "@/hooks/useDictado";
 import { MENSAJE_INICIAL_ANUNCIO } from "@/lib/whatsapp-bot/mensajes";
+import { separarEnlaces, textoSinEnlacesParaVoz } from "@/lib/whatsapp-bot/enlaces";
 import { requestNotificationPermission } from "@/lib/firebase";
 import { VideoTransparente } from "@/components/chat/VideoTransparente";
 import { RevistaChatCard, type ProductoRevista } from "@/components/chat/RevistaChatCard";
@@ -111,7 +112,8 @@ function hablar(texto: string, opts?: { alTerminar?: () => void }) {
     opts?.alTerminar?.();
     return;
   }
-  const utter = new SpeechSynthesisUtterance(preciosEnPesos(texto));
+  const textoVoz = preciosEnPesos(textoSinEnlacesParaVoz(texto));
+  const utter = new SpeechSynthesisUtterance(textoVoz);
   utter.lang = "es-MX";
   const voz = obtenerVozFemenina();
   if (voz) utter.voice = voz;
@@ -126,7 +128,7 @@ function hablar(texto: string, opts?: { alTerminar?: () => void }) {
   utter.onerror = terminar;
   // Tiempo maximo: lo que tardaria una persona leyendolo despacio, con
   // un minimo de 4 segundos y un tope de 20.
-  const tiempoMaximo = Math.min(20000, Math.max(4000, texto.length * 90));
+  const tiempoMaximo = Math.min(20000, Math.max(4000, textoVoz.length * 90));
   setTimeout(terminar, tiempoMaximo);
 
   try {
@@ -377,6 +379,20 @@ function renderizarTextoConIconoUbicacion(texto: string): ReactNode {
       {i < arr.length - 1 && <IconoUbicacion className="inline-block w-4 h-4 align-text-bottom mx-0.5" />}
     </span>
   ));
+}
+
+// El texto de un mensaje tal como se ve: los links (ej. el de Google
+// Maps) se pueden tocar y abren en otra pestaña, sin perder el chat.
+function renderizarTextoDelMensaje(texto: string): ReactNode {
+  return separarEnlaces(texto).map((parte, i) =>
+    parte.esEnlace ? (
+      <a key={i} href={parte.texto} target="_blank" rel="noopener noreferrer" className="underline break-all">
+        {parte.texto}
+      </a>
+    ) : (
+      <span key={i}>{renderizarTextoConIconoUbicacion(parte.texto)}</span>
+    )
+  );
 }
 
 function IconoUbicacion({ className }: { className?: string }) {
@@ -1200,7 +1216,7 @@ export function PublicChatDemo({
                   </div>
                 </>
               )}
-              {renderizarTextoConIconoUbicacion(m.texto)}
+              {renderizarTextoDelMensaje(m.texto)}
               {m.rol === "bot" && m.esBienvenida && !m.agendado && (m.texto || m.audioUrl) && (
                 <div>
                   {m.audioUrl ? (
