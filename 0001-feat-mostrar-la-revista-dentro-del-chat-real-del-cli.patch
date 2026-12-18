@@ -1,0 +1,619 @@
+From 49b99e5a2bd537d12622a454b227f50b830c2caa Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 24 Nov 2026 17:32:10 +0000
+Subject: [PATCH] feat: mostrar la revista dentro del chat real del cliente
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Pieza 3 de lo que pidió Vic: cuando el cliente escribe algo como "qué
+productos tienen" o "catálogo", el bot de la pomada ahora reconoce esa
+intención y manda la tarjeta de la revista directo en el chat -- con
+"Ver más" y "Compartir" por producto, y animada para que "nazca"
+cubriendo casi toda la pantalla y luego se achique sola hasta
+acomodarse en su lugar dentro del chat (pedido explícito de Vic).
+
+Por ahora el pedido sigue siendo solo de la Pomada Barak Flex (Vic
+pidió dejar pendiente "pedir cualquier producto del catálogo" hasta
+que suba más productos) -- la revista aquí es nada más para ver y
+compartir.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HHzbDHHwyKUN83aGpqSRY8
+---
+ .../asistente-whatsapp/revista/page.tsx       |   2 +-
+ .../api/public/asistente-whatsapp/route.ts    |  36 +-
+ src/app/chat/PublicChatDemo.tsx               |  19 +-
+ src/components/chat/RevistaChatCard.tsx       | 369 ++++++++++++++++++
+ src/lib/whatsapp-bot/engine-pomada.ts         |  54 ++-
+ .../revista => styles}/stPageFlip.css         |   0
+ 6 files changed, 476 insertions(+), 4 deletions(-)
+ create mode 100644 src/components/chat/RevistaChatCard.tsx
+ rename src/{app/(master)/master/asistente-whatsapp/revista => styles}/stPageFlip.css (100%)
+
+diff --git a/src/app/(master)/master/asistente-whatsapp/revista/page.tsx b/src/app/(master)/master/asistente-whatsapp/revista/page.tsx
+index aa57cfc..aad1146 100644
+--- a/src/app/(master)/master/asistente-whatsapp/revista/page.tsx
++++ b/src/app/(master)/master/asistente-whatsapp/revista/page.tsx
+@@ -2,7 +2,7 @@ import Link from "next/link";
+ import { redirect } from "next/navigation";
+ import { esBotSlugValido, botVendeProductos } from "@/lib/whatsapp-bot/bots";
+ import { RevistaPanel } from "./RevistaPanel";
+-import "./stPageFlip.css";
++import "@/styles/stPageFlip.css";
+ 
+ // Pantalla "revista": muestra los productos reales de este bot como si
+ // fueran paginas de una revista digital que se pueden voltear, con
+diff --git a/src/app/api/public/asistente-whatsapp/route.ts b/src/app/api/public/asistente-whatsapp/route.ts
+index c071d53..45ee660 100644
+--- a/src/app/api/public/asistente-whatsapp/route.ts
++++ b/src/app/api/public/asistente-whatsapp/route.ts
+@@ -180,6 +180,40 @@ export async function POST(request: NextRequest) {
+       }
+     }
+ 
++    // Si el cliente pidio ver el catalogo (ver CATALOGO_KEYWORDS en
++    // engine-pomada.ts), aqui se le rellenan los productos de verdad
++    // (vivos, con sus fotos) -- el engine nada mas marco la intencion,
++    // no conoce la base de datos.
++    let productosCatalogo: {
++      id: string;
++      nombre: string;
++      descripcion: string | null;
++      precio: number;
++      fotos: { id: string; url: string }[];
++    }[] | undefined;
++    if (resultado.mostrarCatalogo) {
++      const { data: productosRaw } = await admin
++        .from("productos")
++        .select("id, nombre, descripcion, precio, producto_fotos(id, url, orden)")
++        .eq("bot_id", botId)
++        .is("deleted_at", null)
++        .order("created_at", { ascending: false });
++      type Row = {
++        id: string;
++        nombre: string;
++        descripcion: string | null;
++        precio: number;
++        producto_fotos: { id: string; url: string; orden: number }[];
++      };
++      productosCatalogo = ((productosRaw ?? []) as unknown as Row[]).map((p) => ({
++        id: p.id,
++        nombre: p.nombre,
++        descripcion: p.descripcion,
++        precio: p.precio,
++        fotos: [...p.producto_fotos].sort((a, b) => a.orden - b.orden).map((f) => ({ id: f.id, url: f.url })),
++      }));
++    }
++
+     // El chat publico reusa el mismo nombre de campo "agendado" (y la
+     // misma UI de "Confirmar por WhatsApp") para mostrar el resumen del
+     // pedido -- ver construirMensajeWhatsapp en PublicChatDemo.tsx.
+@@ -197,7 +231,7 @@ export async function POST(request: NextRequest) {
+         }
+       : undefined;
+ 
+-    return NextResponse.json({ ...resultado, agendado: agendadoComoPedido, ubicacion });
++    return NextResponse.json({ ...resultado, agendado: agendadoComoPedido, ubicacion, productos: productosCatalogo });
+   }
+ 
+   const { data: ubicacionesRaw } = await admin
+diff --git a/src/app/chat/PublicChatDemo.tsx b/src/app/chat/PublicChatDemo.tsx
+index 0915a0e..bdfe642 100644
+--- a/src/app/chat/PublicChatDemo.tsx
++++ b/src/app/chat/PublicChatDemo.tsx
+@@ -5,6 +5,7 @@ import { useNotaDeVoz } from "@/hooks/useNotaDeVoz";
+ import { MENSAJE_INICIAL_ANUNCIO } from "@/lib/whatsapp-bot/mensajes";
+ import { requestNotificationPermission } from "@/lib/firebase";
+ import { VideoTransparente } from "@/components/chat/VideoTransparente";
++import { RevistaChatCard, type ProductoRevista } from "@/components/chat/RevistaChatCard";
+ 
+ type EstadoAgendado = {
+   fase: "inicio" | "conversando" | "agendando";
+@@ -42,6 +43,11 @@ interface MensajeUI {
+   // entrada) -- el boton de "Compartir" solo sale ahi, no en cada
+   // mensaje del bot (pedido explicito de Vic).
+   esBienvenida?: boolean;
++  // Cuando el cliente pide ver el catalogo (ver CATALOGO_KEYWORDS en
++  // engine-pomada.ts), el bot manda un mensaje aparte nada mas con
++  // esto -- se ve como la tarjeta de la revista, no como una burbuja
++  // de texto normal (ver RevistaChatCard).
++  catalogo?: ProductoRevista[];
+ }
+ 
+ // Datos para mandar la ubicacion actual de la cita a domicilio que se
+@@ -633,6 +639,12 @@ export function PublicChatDemo({
+           { id: siguienteId++, rol: "bot", texto: data.respuesta, audioUrl: data.audioUrl, agendado: data.agendado },
+         ]);
+       }
++      // Si pidio ver el catalogo, la tarjeta de la revista llega en un
++      // mensaje aparte, despues del texto de arriba ("¡Claro! Aquí
++      // tienes nuestro catálogo 👇").
++      if (data.mostrarCatalogo && Array.isArray(data.productos) && data.productos.length > 0) {
++        setMensajes((prev) => [...prev, { id: siguienteId++, rol: "bot", texto: "", catalogo: data.productos }]);
++      }
+       // Si no hay ni serie de bienvenida ni respuesta ni audio (bot sin
+       // saludo configurado todavia), no se agrega ninguna burbuja vacia.
+     } finally {
+@@ -696,6 +708,9 @@ export function PublicChatDemo({
+           { id: siguienteId++, rol: "bot", texto: data.respuesta, audioUrl: data.audioUrl, agendado: data.agendado },
+         ]);
+       }
++      if (data.mostrarCatalogo && Array.isArray(data.productos) && data.productos.length > 0) {
++        setMensajes((prev) => [...prev, { id: siguienteId++, rol: "bot", texto: "", catalogo: data.productos }]);
++      }
+     } finally {
+       setEnviando(false);
+     }
+@@ -969,7 +984,9 @@ export function PublicChatDemo({
+           </p>
+         )}
+         {mensajes.map((m) =>
+-          m.videoUrl ? (
++          m.catalogo ? (
++            <RevistaChatCard key={m.id} productos={m.catalogo} />
++          ) : m.videoUrl ? (
+             // El video de bienvenida se ve grande, del ancho de todo
+             // el chat -- no como una cajita chica igual que el audio o
+             // el texto (asi lo pidio Vic).
+diff --git a/src/components/chat/RevistaChatCard.tsx b/src/components/chat/RevistaChatCard.tsx
+new file mode 100644
+index 0000000..ef1a163
+--- /dev/null
++++ b/src/components/chat/RevistaChatCard.tsx
+@@ -0,0 +1,369 @@
++"use client";
++
++import { useEffect, useRef, useState } from "react";
++import "@/styles/stPageFlip.css";
++
++export interface ProductoRevista {
++  id: string;
++  nombre: string;
++  descripcion: string | null;
++  precio: number;
++  fotos: { id: string; url: string }[];
++}
++
++type PageFlipInstancia = {
++  loadFromHTML: (paginas: NodeListOf<HTMLElement> | HTMLElement[]) => void;
++  on: (evento: "flip", cb: (e: { data: number }) => void) => void;
++  destroy: () => void;
++};
++
++function formatoPrecio(n: number) {
++  return `$${n.toFixed(2)}`;
++}
++
++// Tarjeta del catalogo DENTRO del chat real del cliente (pedido de
++// Vic): cuando el bot manda el catalogo, esta tarjeta "nace" grande
++// tapando casi toda la pantalla y luego se achica/acomoda sola hasta
++// quedar en su lugar normal dentro del chat -- se logra con la tecnica
++// FLIP (se calcula cuanto hay que agrandarla y moverla para que al
++// aparecer se vea como si cubriera la pantalla, y luego se anima nada
++// mas el "transform" de regreso a su tamano real, sin mover el resto
++// del chat ni romper el scroll).
++export function RevistaChatCard({ productos }: { productos: ProductoRevista[] }) {
++  const marcoRef = useRef<HTMLDivElement>(null);
++  const libroRef = useRef<HTMLDivElement>(null);
++  const contenedorRef = useRef<HTMLDivElement>(null);
++  const [detalle, setDetalle] = useState<ProductoRevista | null>(null);
++  const [pagActiva, setPagActiva] = useState(0);
++
++  useEffect(() => {
++    const el = contenedorRef.current;
++    if (!el || typeof window === "undefined") return;
++    const endRect = el.getBoundingClientRect();
++    const vw = window.innerWidth;
++    const vh = window.innerHeight;
++    const anchoGrande = vw * 0.94;
++    const altoGrande = vh * 0.86;
++    const escala = Math.max(anchoGrande / endRect.width, altoGrande / endRect.height);
++    const centroInicioX = vw / 2;
++    const centroInicioY = vh / 2;
++    const centroFinX = endRect.left + endRect.width / 2;
++    const centroFinY = endRect.top + endRect.height / 2;
++    const trasladoX = centroInicioX - centroFinX;
++    const trasladoY = centroInicioY - centroFinY;
++
++    el.style.transition = "none";
++    el.style.transform = `translate(${trasladoX}px, ${trasladoY}px) scale(${escala})`;
++    el.style.position = "relative";
++    el.style.zIndex = "5";
++    // Forzar reflow para que el navegador aplique ese transform antes
++    // de animarlo de regreso a su tamano real.
++    void el.getBoundingClientRect();
++    const id = requestAnimationFrame(() => {
++      el.style.transition = "transform 650ms cubic-bezier(0.2, 0.8, 0.2, 1)";
++      el.style.transform = "translate(0px, 0px) scale(1)";
++    });
++    return () => cancelAnimationFrame(id);
++    // Solo se anima una vez, al aparecer.
++  }, []);
++
++  useEffect(() => {
++    if (productos.length === 0 || !libroRef.current) return;
++    let destruido = false;
++    let instancia: PageFlipInstancia | null = null;
++
++    (async () => {
++      const { PageFlip } = await import("page-flip");
++      if (destruido || !libroRef.current) return;
++
++      const libroEl = libroRef.current;
++      libroEl.innerHTML = "";
++      productos.forEach((p, i) => {
++        const foto = p.fotos[0]?.url;
++        const pagina = document.createElement("div");
++        pagina.className = "revista-pagina";
++        pagina.innerHTML = `
++          <div class="revista-foto">${
++            foto ? `<img src="${foto}" alt="" />` : `<span class="revista-foto-vacia">🧴</span>`
++          }</div>
++          <div class="revista-info">
++            <p class="revista-nombre">${p.nombre}</p>
++            <p class="revista-precio">${formatoPrecio(p.precio)}</p>
++            <div class="revista-botones">
++              <button type="button" class="revista-btn-ver" data-i="${i}">Ver más</button>
++              <button type="button" class="revista-btn-compartir" data-i="${i}">📤 Compartir</button>
++            </div>
++          </div>
++        `;
++        libroEl.appendChild(pagina);
++      });
++
++      const ancho = Math.min(280, Math.round((marcoRef.current?.clientWidth ?? 300) * 0.92));
++      instancia = new PageFlip(libroEl, {
++        width: ancho,
++        height: Math.round(ancho * 1.3),
++        size: "fixed",
++        usePortrait: true,
++        showCover: false,
++        maxShadowOpacity: 0.5,
++        flippingTime: 700,
++        mobileScrollSupport: false,
++      }) as unknown as PageFlipInstancia;
++      instancia.loadFromHTML(libroEl.querySelectorAll(".revista-pagina"));
++      instancia.on("flip", (e) => setPagActiva(e.data));
++    })();
++
++    return () => {
++      destruido = true;
++      instancia?.destroy();
++    };
++  }, [productos]);
++
++  useEffect(() => {
++    const libroEl = libroRef.current;
++    if (!libroEl) return;
++    function onClick(e: MouseEvent) {
++      const btn = (e.target as HTMLElement).closest("button[data-i]") as HTMLElement | null;
++      if (!btn) return;
++      const i = Number(btn.dataset.i);
++      const p = productos[i];
++      if (!p) return;
++      if (btn.classList.contains("revista-btn-ver")) setDetalle(p);
++      if (btn.classList.contains("revista-btn-compartir")) compartir(p);
++    }
++    libroEl.addEventListener("click", onClick);
++    return () => libroEl.removeEventListener("click", onClick);
++  }, [productos]);
++
++  function compartir(p: ProductoRevista) {
++    const texto = `Mira "${p.nombre}" -- ${formatoPrecio(p.precio)}`;
++    if (navigator.share) {
++      navigator.share({ title: p.nombre, text: texto }).catch(() => {});
++    } else {
++      alert("Aquí se abre el menú para compartir por WhatsApp, etc.");
++    }
++  }
++
++  if (productos.length === 0) return null;
++
++  return (
++    <div ref={contenedorRef} className="revista-chat-contenedor">
++      <div className="revista-marco" ref={marcoRef}>
++        <div className="revista-lomo" />
++        <div ref={libroRef} />
++        <div className="revista-canto-der" />
++      </div>
++      <div className="revista-indicadores">
++        {productos.map((p, i) => (
++          <span key={p.id} className={i === pagActiva ? "activo" : ""} />
++        ))}
++      </div>
++
++      {detalle && (
++        <div className="revista-modal" onClick={(e) => e.target === e.currentTarget && setDetalle(null)}>
++          <div className="revista-tarjeta">
++            <div className="revista-foto-grande">
++              {detalle.fotos[0] ? (
++                // eslint-disable-next-line @next/next/no-img-element
++                <img src={detalle.fotos[0].url} alt="" />
++              ) : (
++                <span>🧴</span>
++              )}
++            </div>
++            <div className="revista-cuerpo">
++              <h2>{detalle.nombre}</h2>
++              <p className="revista-precio">{formatoPrecio(detalle.precio)}</p>
++              {detalle.descripcion && <p className="revista-desc">{detalle.descripcion}</p>}
++              <button type="button" className="revista-btn-ver" onClick={() => compartir(detalle)}>
++                📤 Compartir
++              </button>
++            </div>
++            <button type="button" className="revista-cerrar" onClick={() => setDetalle(null)}>
++              Cerrar
++            </button>
++          </div>
++        </div>
++      )}
++
++      <style jsx global>{`
++        .revista-chat-contenedor {
++          display: flex;
++          flex-direction: column;
++          align-items: center;
++          padding: 18px 8px 14px;
++          background: radial-gradient(circle at 50% 0%, #16231b, #0e1410 60%);
++          border-radius: 18px;
++          will-change: transform;
++        }
++        .revista-marco {
++          position: relative;
++          display: flex;
++          align-items: stretch;
++          filter: drop-shadow(0 14px 24px rgba(0, 0, 0, 0.5));
++        }
++        .revista-lomo {
++          width: 24px;
++          flex-shrink: 0;
++          margin-right: -5px;
++          border-radius: 999px;
++          background: linear-gradient(
++            90deg,
++            #b8b0a0 0%,
++            #f6f3ea 22%,
++            #fffefa 34%,
++            #d9d2c0 52%,
++            #8d8572 68%,
++            #ada69a 80%,
++            #cfc8b8 100%
++          );
++          box-shadow: inset -3px 0 5px rgba(0, 0, 0, 0.25), inset 2px 0 4px rgba(255, 255, 255, 0.5),
++            2px 4px 10px rgba(0, 0, 0, 0.35);
++          position: relative;
++          z-index: 0;
++        }
++        .revista-canto-der {
++          position: absolute;
++          top: 6px;
++          bottom: 6px;
++          right: -7px;
++          width: 7px;
++          background: repeating-linear-gradient(90deg, #e7e2d4 0px, #e7e2d4 1.5px, #cfc9b8 1.5px, #cfc9b8 3px);
++          border-radius: 0 3px 3px 0;
++          box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.25);
++        }
++        .revista-marco > div:nth-child(2) {
++          position: relative;
++          z-index: 1;
++        }
++        .revista-pagina {
++          position: relative;
++          background: #fbf9f4;
++          color: #241f18;
++          display: flex;
++          flex-direction: column;
++          overflow: hidden;
++        }
++        .revista-foto {
++          flex: 1;
++          background: #e9e4d8;
++          display: flex;
++          align-items: center;
++          justify-content: center;
++          font-size: 3.5rem;
++        }
++        .revista-foto img {
++          width: 100%;
++          height: 100%;
++          object-fit: cover;
++        }
++        .revista-info {
++          padding: 14px 16px 16px;
++          border-top: 1px solid rgba(0, 0, 0, 0.08);
++        }
++        .revista-nombre {
++          font-weight: 700;
++          font-size: 1rem;
++          margin: 0 0 2px;
++        }
++        .revista-precio {
++          color: #3fae6b;
++          font-weight: 700;
++          font-size: 1.05rem;
++          margin: 0 0 10px;
++        }
++        .revista-botones {
++          display: flex;
++          gap: 8px;
++        }
++        .revista-botones button,
++        button.revista-btn-ver,
++        button.revista-btn-compartir {
++          flex: 1;
++          border: none;
++          border-radius: 10px;
++          padding: 9px 0;
++          font-size: 0.82rem;
++          font-weight: 600;
++          cursor: pointer;
++        }
++        .revista-btn-ver {
++          background: #3fae6b;
++          color: white;
++        }
++        .revista-btn-compartir {
++          background: #ece7da;
++          color: #241f18;
++        }
++        .revista-indicadores {
++          display: flex;
++          gap: 6px;
++          margin-top: 14px;
++        }
++        .revista-indicadores span {
++          width: 6px;
++          height: 6px;
++          border-radius: 50%;
++          background: rgba(255, 255, 255, 0.25);
++        }
++        .revista-indicadores span.activo {
++          background: #3fae6b;
++        }
++        .revista-modal {
++          position: fixed;
++          inset: 0;
++          background: rgba(0, 0, 0, 0.6);
++          display: flex;
++          align-items: center;
++          justify-content: center;
++          padding: 20px;
++          z-index: 50;
++        }
++        .revista-tarjeta {
++          background: #fbf9f4;
++          color: #241f18;
++          border-radius: 16px;
++          max-width: 340px;
++          width: 100%;
++          overflow: hidden;
++        }
++        .revista-foto-grande {
++          height: 190px;
++          background: #e9e4d8;
++          display: flex;
++          align-items: center;
++          justify-content: center;
++          font-size: 4rem;
++        }
++        .revista-foto-grande img {
++          width: 100%;
++          height: 100%;
++          object-fit: cover;
++        }
++        .revista-cuerpo {
++          padding: 16px 18px 18px;
++        }
++        .revista-cuerpo h2 {
++          margin: 0 0 6px;
++          font-size: 1.1rem;
++        }
++        .revista-desc {
++          font-size: 0.86rem;
++          color: #514a3d;
++          line-height: 1.4;
++          margin: 0 0 14px;
++        }
++        .revista-cerrar {
++          margin: 0 18px 18px;
++          width: calc(100% - 36px);
++          border: none;
++          background: rgba(0, 0, 0, 0.06);
++          color: #241f18;
++          border-radius: 10px;
++          padding: 10px 0;
++          font-size: 0.85rem;
++          cursor: pointer;
++        }
++      `}</style>
++    </div>
++  );
++}
+diff --git a/src/lib/whatsapp-bot/engine-pomada.ts b/src/lib/whatsapp-bot/engine-pomada.ts
+index 5a20014..344d803 100644
+--- a/src/lib/whatsapp-bot/engine-pomada.ts
++++ b/src/lib/whatsapp-bot/engine-pomada.ts
+@@ -53,6 +53,13 @@ export interface ResultadoRespuestaPomada {
+   nota?: string;
+   mensajesBienvenida?: BienvenidaItem[];
+   pedido?: ResumenPedido;
++  // true cuando el cliente pidio ver el catalogo (ver CATALOGO_KEYWORDS
++  // mas abajo) -- la ruta publica (route.ts) rellena la lista real de
++  // productos antes de mandarsela al chat; aqui nada mas se marca la
++  // intencion. Por ahora el catalogo es solo para ver y compartir -- el
++  // pedido de verdad sigue siendo solo de la Pomada (Vic pidio dejar
++  // pendiente "pedir cualquier producto" hasta que suba mas productos).
++  mostrarCatalogo?: boolean;
+ }
+ 
+ // Precio fijo por pomada (dato que dio Vic) -- se puede pedir mas de
+@@ -324,6 +331,44 @@ const QUEJA_TIEMPO_KEYWORDS = [
+   "lo quiero mas rapido",
+ ];
+ 
++// Frases para cuando quieren ver el catalogo de productos (no nomas
++// preguntar el precio de la pomada) -- se manda el link/tarjeta de la
++// revista. Va ANTES que todo lo demas (ver generarRespuestaPomada) para
++// que no se confunda con una pregunta sobre la pomada, pero nunca
++// interrumpe un pedido ya empezado (fase "pidiendo").
++const CATALOGO_KEYWORDS = [
++  "catalogo",
++  "catálogo",
++  "que productos tienen",
++  "que productos manejan",
++  "que productos venden",
++  "que otros productos",
++  "otros productos",
++  "mas productos",
++  "más productos",
++  "que mas venden",
++  "que más venden",
++  "que mas tienen",
++  "que más tienen",
++  "que vendes",
++  "que venden",
++  "ver productos",
++  "ver el catalogo",
++  "ver catalogo",
++  "mostrar catalogo",
++  "mostrar el catalogo",
++  "ver la revista",
++  "revista",
++];
++
++function mostrarCatalogo(): ResultadoRespuestaPomada {
++  return {
++    respuesta: "¡Claro! Aquí tienes nuestro catálogo 👇",
++    nuevoEstado: { fase: "conversando" },
++    mostrarCatalogo: true,
++  };
++}
++
+ const NUMEROS_TEXTO: Record<string, number> = {
+   un: 1,
+   uno: 1,
+@@ -622,7 +667,14 @@ export async function generarRespuestaPomada(args: {
+     }
+   }
+ 
+-  let resultado = calcularRespuestaBase(mensaje, normalizado, estadoConCelular, canalPublico, anuncios, bienvenida);
++  // El catalogo se puede pedir en cualquier momento de la platica, pero
++  // nunca a mitad de un pedido ya empezado (fase "pidiendo") -- ahi se
++  // le sigue el paso que haga falta como siempre, para no dejarlo a
++  // medias.
++  let resultado =
++    estadoConCelular.fase !== "pidiendo" && contieneAlguna(normalizado, CATALOGO_KEYWORDS)
++      ? mostrarCatalogo()
++      : calcularRespuestaBase(mensaje, normalizado, estadoConCelular, canalPublico, anuncios, bienvenida);
+ 
+   // Si Master ya ensenio exactamente que contestar ante este mensaje, se
+   // usa ese texto -- el paso/estado que ya se calculo arriba se respeta
+diff --git a/src/app/(master)/master/asistente-whatsapp/revista/stPageFlip.css b/src/styles/stPageFlip.css
+similarity index 100%
+rename from src/app/(master)/master/asistente-whatsapp/revista/stPageFlip.css
+rename to src/styles/stPageFlip.css
+-- 
+2.43.0
+

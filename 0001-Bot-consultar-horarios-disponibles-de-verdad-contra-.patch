@@ -1,0 +1,261 @@
+From 2e2b912839903c625cb08868e3b5b08b0a7c64a3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 17 Nov 2026 18:44:55 +0000
+Subject: [PATCH] Bot: consultar horarios disponibles de verdad contra el
+ calendario
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Antes de esto, el paso de "hora" en el flujo de agendado solo
+guardaba lo que la persona escribiera, sin saber si de verdad habia
+lugar. Ahora, despues de preguntar el dia, el bot tambien pregunta
+manana o tarde, busca contra el calendario real (mismo motor que ya
+usa el resto de la app en src/lib/appointments/availability.ts) que
+horas siguen libres ese dia, y ofrece 2 a 4 opciones concretas para
+elegir -- igual que hace Vic a mano. Si ese dia ya no hay nada libre,
+pide otro dia en vez de inventar una hora.
+
+- src/lib/whatsapp-bot/disponibilidad.ts (nuevo): interpretarFecha
+  (lee "hoy", "mañana", "el jueves", etc. y lo convierte a una fecha
+  real) + interpretarTurno (manana/tarde) + obtenerHorariosDisponibles
+  (consulta sucursal activa, servicio del link rapido, citas ya
+  agendadas y bloqueos de horario para esa fecha, modalidad consultorio
+  o domicilio).
+- engine.ts: generarRespuesta ahora es async (consulta la base de
+  datos en el paso "turno"); se agrega ese paso nuevo entre "dia" y
+  "hora".
+- responder/route.ts: ahora espera (await) la respuesta del bot.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HHzbDHHwyKUN83aGpqSRY8
+---
+ .../api/master/bot-demo/responder/route.ts    |   2 +-
+ src/lib/whatsapp-bot/disponibilidad.ts        | 135 ++++++++++++++++++
+ src/lib/whatsapp-bot/engine.ts                |  34 ++++-
+ 3 files changed, 165 insertions(+), 6 deletions(-)
+ create mode 100644 src/lib/whatsapp-bot/disponibilidad.ts
+
+diff --git a/src/app/api/master/bot-demo/responder/route.ts b/src/app/api/master/bot-demo/responder/route.ts
+index 040fbbb..e8756a9 100644
+--- a/src/app/api/master/bot-demo/responder/route.ts
++++ b/src/app/api/master/bot-demo/responder/route.ts
+@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
+     .select("disparador, respuesta");
+   const correcciones: Correccion[] = correccionesRaw ?? [];
+ 
+-  const resultado = generarRespuesta({ mensaje, estado, correcciones });
++  const resultado = await generarRespuesta({ mensaje, estado, correcciones });
+ 
+   return NextResponse.json(resultado);
+ }
+diff --git a/src/lib/whatsapp-bot/disponibilidad.ts b/src/lib/whatsapp-bot/disponibilidad.ts
+new file mode 100644
+index 0000000..b97bb60
+--- /dev/null
++++ b/src/lib/whatsapp-bot/disponibilidad.ts
+@@ -0,0 +1,135 @@
++import "server-only";
++import { createAdminClient } from "@/lib/supabase/admin";
++import { getAvailableSlots, getDayKey, cstToUTC, formatCSTTime } from "@/lib/appointments/availability";
++import type { WeeklySchedule, DaySchedule } from "@/types";
++
++// Consulta horarios libres DE VERDAD contra el calendario (mismo motor
++// que usa el resto de la app en src/lib/appointments/availability.ts),
++// para que el Asistente de WhatsApp pueda contestar "si tengo horario"
++// en vez de inventarlo o depender de una respuesta fija.
++
++const QUICK_SERVICE_NAME = "Consulta rapida (link)";
++const DOMICILIO_EXTRA_MINUTES = 90;
++const DOMICILIO_SCHEDULE: DaySchedule = { open: true, morning_start: "08:00", morning_end: "20:00" };
++
++export type Turno = "manana" | "tarde" | null;
++
++function horaCST24(isoUTC: string): number {
++  const partes = new Intl.DateTimeFormat("en-US", {
++    timeZone: "America/Monterrey",
++    hour: "2-digit",
++    hour12: false,
++  }).formatToParts(new Date(isoUTC));
++  const hora = partes.find((p) => p.type === "hour")?.value ?? "0";
++  return parseInt(hora, 10) % 24;
++}
++
++export async function obtenerHorariosDisponibles(
++  dateStr: string,
++  modalidad: "CONSULTORIO" | "DOMICILIO",
++  turno: Turno
++): Promise<string[]> {
++  const admin = createAdminClient();
++
++  const { data: servicio } = await admin
++    .from("services")
++    .select("duration_minutes")
++    .eq("name", QUICK_SERVICE_NAME)
++    .maybeSingle();
++  if (!servicio) return [];
++
++  const dayStartUTC = cstToUTC(dateStr, "00:00").toISOString();
++  const dayEndUTC = cstToUTC(dateStr, "23:59").toISOString();
++  const notIn = '("CANCELADA","NO_ASISTIO")';
++
++  const { data: blockedData } = await admin
++    .from("blocked_slots")
++    .select("all_day, start_time, end_time, branch_id")
++    .eq("date", dateStr);
++
++  let slots: { starts_at: string; ends_at: string }[];
++
++  if (modalidad === "DOMICILIO") {
++    const duration_minutes = servicio.duration_minutes + DOMICILIO_EXTRA_MINUTES;
++    const blocked = (blockedData ?? []).filter((b) => b.branch_id === null);
++    if (blocked.some((b) => b.all_day)) return [];
++    const blockedHours = blocked.filter((b) => !b.all_day && b.start_time && b.end_time).map((b) => ({ start_time: b.start_time!, end_time: b.end_time! }));
++    // Sin terapeuta elegido todavia no se puede filtrar por ocupado real
++    // (mismo limite que ya tiene /api/appointments/availability).
++    slots = getAvailableSlots(dateStr, DOMICILIO_SCHEDULE, duration_minutes, 999, [], blockedHours);
++  } else {
++    const { data: branch } = await admin
++      .from("branches")
++      .select("id, schedule, global_capacity")
++      .eq("is_active", true)
++      .is("deleted_at", null)
++      .limit(1)
++      .maybeSingle();
++    if (!branch) return [];
++
++    const dayKey = getDayKey(dateStr);
++    const daySchedule = (branch.schedule as WeeklySchedule)[dayKey];
++    if (!daySchedule?.open) return [];
++
++    const { data: existing } = await admin
++      .from("appointments")
++      .select("starts_at, ends_at")
++      .eq("branch_id", branch.id)
++      .is("deleted_at", null)
++      .not("status", "in", notIn)
++      .gte("starts_at", dayStartUTC)
++      .lte("starts_at", dayEndUTC);
++
++    const blocked = (blockedData ?? []).filter((b) => b.branch_id === branch.id || b.branch_id === null);
++    if (blocked.some((b) => b.all_day)) return [];
++    const blockedHours = blocked.filter((b) => !b.all_day && b.start_time && b.end_time).map((b) => ({ start_time: b.start_time!, end_time: b.end_time! }));
++
++    const capacity = branch.global_capacity ?? 1;
++    slots = getAvailableSlots(dateStr, daySchedule, servicio.duration_minutes, capacity, existing ?? [], blockedHours);
++  }
++
++  const filtrados = turno
++    ? slots.filter((s) => {
++        const h = horaCST24(s.starts_at);
++        return turno === "manana" ? h < 14 : h >= 14;
++      })
++    : slots;
++
++  return filtrados.map((s) => formatCSTTime(s.starts_at));
++}
++
++// Lee "lunes", "martes", ..., "hoy", "mañana" (como dia de manana, no
++// turno) y lo convierte a una fecha "YYYY-MM-DD" en CST. Si no reconoce
++// nada, regresa null.
++const DIAS_SEMANA = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
++
++export function interpretarFecha(textoNormalizado: string, ahoraCST: Date = new Date()): string | null {
++  const hoyStr = ahoraCST.toLocaleDateString("en-CA", { timeZone: "America/Monterrey" });
++  if (textoNormalizado.includes("hoy")) return hoyStr;
++
++  if (/\bmanana\b/.test(textoNormalizado) && !textoNormalizado.includes("por la manana") && !textoNormalizado.includes("en la manana")) {
++    const [y, m, d] = hoyStr.split("-").map(Number);
++    const manana = new Date(Date.UTC(y, m - 1, d + 1, 12));
++    return manana.toISOString().slice(0, 10);
++  }
++
++  const diaMatch = DIAS_SEMANA.find((d) => textoNormalizado.includes(d));
++  if (diaMatch) {
++    const objetivo = DIAS_SEMANA.indexOf(diaMatch);
++    const [y, m, d] = hoyStr.split("-").map(Number);
++    const hoyDate = new Date(Date.UTC(y, m - 1, d, 12));
++    const hoyDow = hoyDate.getUTCDay();
++    let delta = (objetivo - hoyDow + 7) % 7;
++    if (delta === 0) delta = 7; // si dice "el jueves" y hoy es jueves, se asume el proximo
++    const resultado = new Date(Date.UTC(y, m - 1, d + delta, 12));
++    return resultado.toISOString().slice(0, 10);
++  }
++
++  return null;
++}
++
++export function interpretarTurno(textoNormalizado: string): Turno {
++  if (textoNormalizado.includes("tarde")) return "tarde";
++  if (textoNormalizado.includes("manana") || textoNormalizado.includes("temprano")) return "manana";
++  return null;
++}
+diff --git a/src/lib/whatsapp-bot/engine.ts b/src/lib/whatsapp-bot/engine.ts
+index e27f8e6..296ec0d 100644
+--- a/src/lib/whatsapp-bot/engine.ts
++++ b/src/lib/whatsapp-bot/engine.ts
+@@ -1,3 +1,6 @@
++import "server-only";
++import { obtenerHorariosDisponibles, interpretarFecha, interpretarTurno } from "./disponibilidad";
++
+ // "Cerebro" del asistente de WhatsApp -- lo usa la pagina de demo/entrenamiento
+ // en /master/asistente-whatsapp (texto por ahora, nada conectado a WhatsApp
+ // real todavia). La idea: Master "platica" con el bot como si fuera un
+@@ -13,7 +16,7 @@ export interface MensajeChat {
+ 
+ export interface EstadoAgendado {
+   fase: "inicio" | "conversando" | "agendando";
+-  paso?: "modalidad" | "lugar" | "personas" | "dia" | "hora" | "nombre";
++  paso?: "modalidad" | "lugar" | "personas" | "dia" | "turno" | "hora" | "nombre";
+   modalidad?: "CONSULTORIO" | "DOMICILIO";
+   lugar?: string;
+   personas?: string;
+@@ -167,11 +170,11 @@ export interface ResultadoRespuesta {
+   nota?: string;
+ }
+ 
+-export function generarRespuesta(args: {
++export async function generarRespuesta(args: {
+   mensaje: string;
+   estado: EstadoAgendado;
+   correcciones: Correccion[];
+-}): ResultadoRespuesta {
++}): Promise<ResultadoRespuesta> {
+   const { mensaje, estado, correcciones } = args;
+   const normalizado = normalizar(mensaje);
+ 
+@@ -211,8 +214,29 @@ export function generarRespuesta(args: {
+         return { respuesta: "¿Para qué día le gustaría agendar?", nuevoEstado };
+       }
+       case "dia": {
+-        const nuevoEstado: EstadoAgendado = { ...estado, paso: "hora", dia: mensaje.trim() };
+-        return { respuesta: "¿A qué hora le quedaría mejor?", nuevoEstado };
++        const nuevoEstado: EstadoAgendado = { ...estado, paso: "turno", dia: mensaje.trim() };
++        return { respuesta: "¿Le gustaría por la mañana o por la tarde?", nuevoEstado };
++      }
++      case "turno": {
++        const fechaStr = interpretarFecha(normalizar(estado.dia ?? ""));
++        const turno = interpretarTurno(normalizado);
++        if (!fechaStr) {
++          // No se pudo entender que dia es -- seguimos sin bloquear la
++          // conversacion, nada mas sin el horario sugerido.
++          const nuevoEstado: EstadoAgendado = { ...estado, paso: "hora" };
++          return { respuesta: "¿A qué hora le quedaría mejor?", nuevoEstado };
++        }
++        const horarios = await obtenerHorariosDisponibles(fechaStr, estado.modalidad ?? "CONSULTORIO", turno);
++        if (horarios.length === 0) {
++          const nuevoEstado: EstadoAgendado = { ...estado, paso: "dia" };
++          return {
++            respuesta: "Mmm, no tengo horario libre ese día. ¿Para qué otro día le gustaría agendar?",
++            nuevoEstado,
++          };
++        }
++        const opciones = horarios.slice(0, 4).join(", ");
++        const nuevoEstado: EstadoAgendado = { ...estado, paso: "hora" };
++        return { respuesta: `Tengo disponible: ${opciones}. ¿Cuál le queda mejor?`, nuevoEstado };
+       }
+       case "hora": {
+         const nuevoEstado: EstadoAgendado = { ...estado, paso: "nombre", hora: mensaje.trim() };
+-- 
+2.43.0
+

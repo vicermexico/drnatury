@@ -1,0 +1,107 @@
+From d02e75d449e9ca0b85d7c69c2452311f50cc5552 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 17 Nov 2026 19:01:41 +0000
+Subject: [PATCH] Bot: no preguntar manana/tarde cuando piden cita para hoy
+
+Vic probo pidiendo cita "para hoy" y el bot igual pregunto "manana o
+tarde", lo cual no tiene sentido si ya paso la manana. Ahora, cuando
+el dia que piden es hoy, se salta esa pregunta: busca de una vez los
+horarios que quedan libres el resto del dia (con un margen de 1 hora
+para dar tiempo a llegar/prepararse) y los ofrece directo. Si dicen
+otro dia (manana, el jueves, etc.) todo sigue igual, preguntando
+manana o tarde como antes.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HHzbDHHwyKUN83aGpqSRY8
+---
+ src/lib/whatsapp-bot/disponibilidad.ts | 23 +++++++++++++++++++++--
+ src/lib/whatsapp-bot/engine.ts         | 23 ++++++++++++++++++++++-
+ 2 files changed, 43 insertions(+), 3 deletions(-)
+
+diff --git a/src/lib/whatsapp-bot/disponibilidad.ts b/src/lib/whatsapp-bot/disponibilidad.ts
+index cf25dd0..4f00ddb 100644
+--- a/src/lib/whatsapp-bot/disponibilidad.ts
++++ b/src/lib/whatsapp-bot/disponibilidad.ts
+@@ -24,6 +24,18 @@ function horaCST24(isoUTC: string): number {
+   return parseInt(hora, 10) % 24;
+ }
+ 
++// Fecha de "hoy" en CST, como "YYYY-MM-DD" -- para saber si el dia que
++// pidieron es el mismo dia de hoy (y entonces ya no tiene caso
++// preguntar "manana o tarde" si ya es tarde-noche, por ejemplo).
++export function hoyCST(): string {
++  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Monterrey" });
++}
++
++// Hora actual en CST en formato 24h (0-23).
++export function horaActualCST(): number {
++  return horaCST24(new Date().toISOString());
++}
++
+ export async function obtenerHorariosDisponibles(
+   dateStr: string,
+   modalidad: "CONSULTORIO" | "DOMICILIO",
+@@ -88,12 +100,19 @@ export async function obtenerHorariosDisponibles(
+     slots = getAvailableSlots(dateStr, daySchedule, servicio.duration_minutes, capacity, existing ?? [], blockedHours);
+   }
+ 
++  // Si es para hoy, no tiene caso ofrecer horas que ya pasaron (o que
++  // estan a punto de pasar) -- se deja un margen de 1 hora para que
++  // de tiempo de llegar/prepararse.
++  const esHoy = dateStr === hoyCST();
++  const ahoraMasMargenMs = Date.now() + 60 * 60_000;
++  const vigentes = esHoy ? slots.filter((s) => new Date(s.starts_at).getTime() >= ahoraMasMargenMs) : slots;
++
+   const filtrados = turno
+-    ? slots.filter((s) => {
++    ? vigentes.filter((s) => {
+         const h = horaCST24(s.starts_at);
+         return turno === "manana" ? h < 14 : h >= 14;
+       })
+-    : slots;
++    : vigentes;
+ 
+   return filtrados.map((s) => formatCSTTime(s.starts_at));
+ }
+diff --git a/src/lib/whatsapp-bot/engine.ts b/src/lib/whatsapp-bot/engine.ts
+index cc24a35..f5072a2 100644
+--- a/src/lib/whatsapp-bot/engine.ts
++++ b/src/lib/whatsapp-bot/engine.ts
+@@ -1,5 +1,5 @@
+ import "server-only";
+-import { obtenerHorariosDisponibles, interpretarFecha, interpretarTurno, formatFechaBonita, formatearHora, type Turno } from "./disponibilidad";
++import { obtenerHorariosDisponibles, interpretarFecha, interpretarTurno, formatFechaBonita, formatearHora, hoyCST, horaActualCST, type Turno } from "./disponibilidad";
+ 
+ // "Cerebro" del asistente de WhatsApp -- lo usa la pagina de demo/entrenamiento
+ // en /master/asistente-whatsapp (texto por ahora, nada conectado a WhatsApp
+@@ -252,6 +252,27 @@ export async function generarRespuesta(args: {
+         return { respuesta: "¿Para qué día le gustaría agendar?", nuevoEstado };
+       }
+       case "dia": {
++        const fechaStr = interpretarFecha(normalizar(mensaje));
++        // Si piden "hoy", ya no tiene caso preguntar manana o tarde --
++        // puede que ya sea tarde-noche y "manana" ya no exista. Se
++        // buscan horarios de lo que queda del dia directamente.
++        if (fechaStr && fechaStr === hoyCST()) {
++          const turnoImplicito: Turno = horaActualCST() >= 14 ? "tarde" : "manana";
++          const horarios = await obtenerHorariosDisponibles(fechaStr, estado.modalidad ?? "CONSULTORIO", null);
++          if (horarios.length === 0) {
++            const nuevoEstado: EstadoAgendado = { ...estado, dia: mensaje.trim() };
++            return { respuesta: "Mmm, ya no tengo horario libre para hoy. ¿Para qué otro día le gustaría agendar?", nuevoEstado };
++          }
++          const opciones = horarios.slice(0, 4).join(", ");
++          const nuevoEstado: EstadoAgendado = {
++            ...estado,
++            paso: "hora",
++            dia: mensaje.trim(),
++            fechaResuelta: fechaStr,
++            turnoResuelto: turnoImplicito,
++          };
++          return { respuesta: `Tengo disponible hoy: ${opciones}. ¿Cuál le queda mejor?`, nuevoEstado };
++        }
+         const nuevoEstado: EstadoAgendado = { ...estado, paso: "turno", dia: mensaje.trim() };
+         return { respuesta: "¿Le gustaría por la mañana o por la tarde?", nuevoEstado };
+       }
+-- 
+2.43.0
+

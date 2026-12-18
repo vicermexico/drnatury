@@ -1,0 +1,33 @@
+From 10f25402f7d7461770116cfe2d76691e63060ea5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 24 Nov 2026 22:32:22 +0000
+Subject: [PATCH] fix: toda la tarjeta del modal beige, no solo la foto
+
+El blanco que seguia viendo Vic no era solo detras de la foto -- era
+el fondo de toda la tarjeta (un crema muy claro, #fbf9f4) que tambien
+cubre el area de nombre/precio/botones. Se cambia al mismo beige de
+la hoja (#e9e4d8) para que combine con la foto en vez de notarse un
+blanco por separado.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HHzbDHHwyKUN83aGpqSRY8
+---
+ src/components/chat/RevistaChatCard.tsx | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/components/chat/RevistaChatCard.tsx b/src/components/chat/RevistaChatCard.tsx
+index adf3c51..29ad1b3 100644
+--- a/src/components/chat/RevistaChatCard.tsx
++++ b/src/components/chat/RevistaChatCard.tsx
+@@ -396,7 +396,7 @@ export function RevistaChatCard({ productos }: { productos: ProductoRevista[] })
+           z-index: 50;
+         }
+         .revista-tarjeta {
+-          background: #fbf9f4;
++          background: #e9e4d8;
+           color: #241f18;
+           border-radius: 16px;
+           max-width: 340px;
+-- 
+2.43.0
+

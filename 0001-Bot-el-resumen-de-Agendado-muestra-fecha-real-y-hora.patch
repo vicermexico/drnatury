@@ -1,0 +1,126 @@
+From 7d2434a448b22a9947aa4fc4d0f6dbb3f62f2326 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 17 Nov 2026 18:56:05 +0000
+Subject: [PATCH] Bot: el resumen de Agendado muestra fecha real y hora bien
+ formateada
+
+Vic probo el flujo completo y el resumen final decia "Dia: jueves" y
+"Hora: 3" tal cual lo habia escrito el paciente, en vez de la fecha
+real (dia/mes/ano) y la hora con am/pm como el resto de la app.
+
+- disponibilidad.ts: formatFechaBonita ("2026-11-19" -> "jueves
+  19/11/2026") y formatearHora (lee "3", "3pm", "15:00", "a las 9" y
+  lo deja como "3:00 pm" -- cuando la hora es ambigua como solo "3",
+  usa el turno de manana/tarde que ya se pregunto antes para saber
+  cual es).
+- engine.ts: el paso "turno" ahora guarda la fecha real ya resuelta
+  (fechaResuelta) y el turno (turnoResuelto) en el estado; el paso
+  "hora" usa ese turno para formatear bien la hora; el resumen final
+  usa la fecha resuelta en vez del texto crudo que escribio la
+  persona.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HHzbDHHwyKUN83aGpqSRY8
+---
+ src/lib/whatsapp-bot/disponibilidad.ts | 43 ++++++++++++++++++++++++++
+ src/lib/whatsapp-bot/engine.ts         | 11 ++++---
+ 2 files changed, 50 insertions(+), 4 deletions(-)
+
+diff --git a/src/lib/whatsapp-bot/disponibilidad.ts b/src/lib/whatsapp-bot/disponibilidad.ts
+index b97bb60..cf25dd0 100644
+--- a/src/lib/whatsapp-bot/disponibilidad.ts
++++ b/src/lib/whatsapp-bot/disponibilidad.ts
+@@ -133,3 +133,46 @@ export function interpretarTurno(textoNormalizado: string): Turno {
+   if (textoNormalizado.includes("manana") || textoNormalizado.includes("temprano")) return "manana";
+   return null;
+ }
++
++// "2026-11-19" -> "jueves 19/11/2026", para que el resumen final de
++// Agendado muestre la fecha real y no lo que haya escrito la persona
++// ("jueves", "mañana", etc.).
++export function formatFechaBonita(fechaStr: string): string {
++  const [y, m, d] = fechaStr.split("-").map(Number);
++  const fecha = new Date(Date.UTC(y, m - 1, d, 12));
++  const diaSemana = new Intl.DateTimeFormat("es-MX", { weekday: "long", timeZone: "America/Monterrey" }).format(fecha);
++  return `${diaSemana} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}/${y}`;
++}
++
++// Convierte lo que haya escrito la persona para la hora ("3", "3pm",
++// "15:00", "a las 9") a un formato fijo "h:mm am/pm". Si no se puede
++// leer ninguna hora, regresa el texto tal cual para no perder la
++// respuesta.
++export function formatearHora(texto: string, turno: Turno): string {
++  const m = texto.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.?m\.?|p\.?m\.?)?/i);
++  if (!m) return texto.trim();
++  let hora = parseInt(m[1], 10);
++  const minutos = m[2] ?? "00";
++  const sufijoTexto = m[3]?.toLowerCase().replace(/\./g, "");
++
++  let esPM: boolean;
++  if (sufijoTexto?.startsWith("p")) {
++    esPM = true;
++  } else if (sufijoTexto?.startsWith("a")) {
++    esPM = false;
++  } else if (hora === 0) {
++    esPM = false;
++    hora = 12;
++  } else if (hora > 12) {
++    esPM = true;
++    hora -= 12;
++  } else if (hora === 12) {
++    esPM = true; // mediodia
++  } else {
++    // Hora ambigua (1-11, sin am/pm) -- se usa el turno que ya se
++    // pregunto antes para decidir.
++    esPM = turno === "tarde";
++  }
++
++  return `${hora}:${minutos} ${esPM ? "pm" : "am"}`;
++}
+diff --git a/src/lib/whatsapp-bot/engine.ts b/src/lib/whatsapp-bot/engine.ts
+index 47216bf..cc24a35 100644
+--- a/src/lib/whatsapp-bot/engine.ts
++++ b/src/lib/whatsapp-bot/engine.ts
+@@ -1,5 +1,5 @@
+ import "server-only";
+-import { obtenerHorariosDisponibles, interpretarFecha, interpretarTurno } from "./disponibilidad";
++import { obtenerHorariosDisponibles, interpretarFecha, interpretarTurno, formatFechaBonita, formatearHora, type Turno } from "./disponibilidad";
+ 
+ // "Cerebro" del asistente de WhatsApp -- lo usa la pagina de demo/entrenamiento
+ // en /master/asistente-whatsapp (texto por ahora, nada conectado a WhatsApp
+@@ -21,6 +21,8 @@ export interface EstadoAgendado {
+   lugar?: string;
+   personas?: string;
+   dia?: string;
++  fechaResuelta?: string; // "YYYY-MM-DD", cuando se pudo entender bien el dia
++  turnoResuelto?: Turno;
+   hora?: string;
+   esperaConfirmacionAgendar?: boolean;
+ }
+@@ -190,7 +192,7 @@ function construirResumenAgendado(estado: EstadoAgendado, nombre: string): strin
+     "",
+     `• Nombre: ${nombre}`,
+     "• Celular: (el numero de WhatsApp del paciente, automatico)",
+-    `• Día: ${estado.dia ?? ""}`,
++    `• Día: ${estado.fechaResuelta ? formatFechaBonita(estado.fechaResuelta) : estado.dia ?? ""}`,
+     `• Hora: ${estado.hora ?? ""}`,
+     "• Lugar:",
+     `  ▪️︎ CONSULTORIO ${lineaConsultorio}`,
+@@ -271,11 +273,12 @@ export async function generarRespuesta(args: {
+           };
+         }
+         const opciones = horarios.slice(0, 4).join(", ");
+-        const nuevoEstado: EstadoAgendado = { ...estado, paso: "hora" };
++        const nuevoEstado: EstadoAgendado = { ...estado, paso: "hora", fechaResuelta: fechaStr, turnoResuelto: turno };
+         return { respuesta: `Tengo disponible: ${opciones}. ¿Cuál le queda mejor?`, nuevoEstado };
+       }
+       case "hora": {
+-        const nuevoEstado: EstadoAgendado = { ...estado, paso: "nombre", hora: mensaje.trim() };
++        const horaBonita = formatearHora(mensaje, estado.turnoResuelto ?? null);
++        const nuevoEstado: EstadoAgendado = { ...estado, paso: "nombre", hora: horaBonita };
+         return { respuesta: "¿A qué nombre le agendo la cita?", nuevoEstado };
+       }
+       case "nombre": {
+-- 
+2.43.0
+

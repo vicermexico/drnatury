@@ -1,0 +1,620 @@
+From 87837705d836a78722c55d7ca3c3ad99397ba34d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 24 Nov 2026 17:07:51 +0000
+Subject: [PATCH] =?UTF-8?q?feat:=20pantalla=20de=20revista=20para=20ver=20?=
+ =?UTF-8?q?el=20cat=C3=A1logo=20real=20de=20productos?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Pieza 2 de lo que pidió Vic: dentro del panel de Master, junto a
+"Productos", ahora hay "Revista" -- muestra los productos reales
+(tabla productos + producto_fotos) como páginas de una revista que se
+pueden voltear (librería page-flip), cada una con "Ver más" (detalle
+completo en un modal) y "Compartir" (navigator.share). Todavía no está
+conectado al chat real del cliente -- eso es la Pieza 3, aparte.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HHzbDHHwyKUN83aGpqSRY8
+---
+ package-lock.json                             |   7 +
+ package.json                                  |   1 +
+ .../master/asistente-whatsapp/page.tsx        |   6 +
+ .../revista/RevistaPanel.tsx                  | 383 ++++++++++++++++++
+ .../asistente-whatsapp/revista/page.tsx       |  37 ++
+ .../asistente-whatsapp/revista/stPageFlip.css |  65 +++
+ src/types/page-flip.d.ts                      |  22 +
+ 7 files changed, 521 insertions(+)
+ create mode 100644 src/app/(master)/master/asistente-whatsapp/revista/RevistaPanel.tsx
+ create mode 100644 src/app/(master)/master/asistente-whatsapp/revista/page.tsx
+ create mode 100644 src/app/(master)/master/asistente-whatsapp/revista/stPageFlip.css
+ create mode 100644 src/types/page-flip.d.ts
+
+diff --git a/package-lock.json b/package-lock.json
+index 74cc139..33280eb 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -17,6 +17,7 @@
+         "firebase-admin": "^13.10.0",
+         "leaflet": "^1.9.4",
+         "next": "15.5.19",
++        "page-flip": "^2.0.7",
+         "react": "19.1.0",
+         "react-dom": "19.1.0",
+         "react-leaflet": "^5.0.0"
+@@ -7157,6 +7158,12 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/page-flip": {
++      "version": "2.0.7",
++      "resolved": "https://registry.npmjs.org/page-flip/-/page-flip-2.0.7.tgz",
++      "integrity": "sha512-96lQFUUz7r/LZzEUZJ3yBIMEKU9+m8HMFDzTvTdD6P7Ag/wXINjp9n0W7b4wanwnDbQETo4uNUoL3zMqpFxwGA==",
++      "license": "MIT"
++    },
+     "node_modules/parent-module": {
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/parent-module/-/parent-module-1.0.1.tgz",
+diff --git a/package.json b/package.json
+index accd9bf..a381c82 100644
+--- a/package.json
++++ b/package.json
+@@ -18,6 +18,7 @@
+     "firebase-admin": "^13.10.0",
+     "leaflet": "^1.9.4",
+     "next": "15.5.19",
++    "page-flip": "^2.0.7",
+     "react": "19.1.0",
+     "react-dom": "19.1.0",
+     "react-leaflet": "^5.0.0"
+diff --git a/src/app/(master)/master/asistente-whatsapp/page.tsx b/src/app/(master)/master/asistente-whatsapp/page.tsx
+index 620f6cc..c89059b 100644
+--- a/src/app/(master)/master/asistente-whatsapp/page.tsx
++++ b/src/app/(master)/master/asistente-whatsapp/page.tsx
+@@ -85,6 +85,12 @@ function seccionesDe(bot: BotSlug) {
+         titulo: "Productos",
+         descripcion: "Sube tus productos con nombre, descripción, precio y fotos",
+       },
++      {
++        href: `/master/asistente-whatsapp/revista${q}`,
++        icono: "📖",
++        titulo: "Revista",
++        descripcion: "Así se vería tu catálogo como revista, con Ver más y Compartir",
++      },
+       {
+         href: `/master/asistente-whatsapp/choferes${q}`,
+         icono: "🚚",
+diff --git a/src/app/(master)/master/asistente-whatsapp/revista/RevistaPanel.tsx b/src/app/(master)/master/asistente-whatsapp/revista/RevistaPanel.tsx
+new file mode 100644
+index 0000000..d3d1d92
+--- /dev/null
++++ b/src/app/(master)/master/asistente-whatsapp/revista/RevistaPanel.tsx
+@@ -0,0 +1,383 @@
++"use client";
++
++import { useEffect, useRef, useState } from "react";
++import type { BotSlug } from "@/lib/whatsapp-bot/bots";
++
++interface Producto {
++  id: string;
++  nombre: string;
++  descripcion: string | null;
++  precio: number;
++  fotos: { id: string; url: string }[];
++}
++
++// La libreria "page-flip" (https://github.com/Nodlik/StPageFlip) trae
++// su propia clase PageFlip -- la importamos nada mas de tipos aqui
++// porque el import real se hace adentro de useEffect (ver mas abajo),
++// nunca arriba del archivo: su paquete esta pensado para el navegador
++// (usa "self" desde el primer renglon), y si Next.js lo intentara
++// correr tambien en el servidor al armar la pagina, tronaria.
++type PageFlipInstancia = {
++  loadFromHTML: (paginas: NodeListOf<HTMLElement> | HTMLElement[]) => void;
++  on: (evento: "flip", cb: (e: { data: number }) => void) => void;
++  destroy: () => void;
++};
++
++function formatoPrecio(n: number) {
++  return `$${n.toFixed(2)}`;
++}
++
++export function RevistaPanel({ bot }: { bot: BotSlug }) {
++  const [productos, setProductos] = useState<Producto[] | null>(null);
++  const [error, setError] = useState("");
++  const [detalle, setDetalle] = useState<Producto | null>(null);
++  const [pagActiva, setPagActiva] = useState(0);
++  const libroRef = useRef<HTMLDivElement>(null);
++  const marcoRef = useRef<HTMLDivElement>(null);
++  const pageFlipRef = useRef<PageFlipInstancia | null>(null);
++
++  useEffect(() => {
++    let cancelado = false;
++    (async () => {
++      try {
++        const res = await fetch(`/api/master/productos?bot=${bot}`);
++        const data = (await res.json()) as { productos?: Producto[]; message?: string };
++        if (cancelado) return;
++        if (!res.ok) {
++          setError(data.message || "No se pudieron cargar tus productos");
++          return;
++        }
++        setProductos(data.productos ?? []);
++      } catch {
++        if (!cancelado) setError("No se pudieron cargar tus productos");
++      }
++    })();
++    return () => {
++      cancelado = true;
++    };
++  }, [bot]);
++
++  // Arma las paginas del libro a mano (no con JSX) porque la libreria
++  // necesita quedarse duena de esos nodos del DOM para animar el
++  // doblez -- si React intentara volver a dibujarlos encima se
++  // rompería la animación. Se vuelve a armar solo si cambia la lista
++  // de productos.
++  useEffect(() => {
++    if (!productos || productos.length === 0 || !libroRef.current) return;
++    let destruido = false;
++    let instancia: PageFlipInstancia | null = null;
++
++    (async () => {
++      const { PageFlip } = await import("page-flip");
++      if (destruido || !libroRef.current) return;
++
++      const libroEl = libroRef.current;
++      libroEl.innerHTML = "";
++      productos.forEach((p, i) => {
++        const foto = p.fotos[0]?.url;
++        const pagina = document.createElement("div");
++        pagina.className = "revista-pagina";
++        pagina.innerHTML = `
++          <div class="revista-foto">${
++            foto
++              ? `<img src="${foto}" alt="" />`
++              : `<span class="revista-foto-vacia">🧴</span>`
++          }</div>
++          <div class="revista-info">
++            <p class="revista-nombre">${p.nombre}</p>
++            <p class="revista-precio">${formatoPrecio(p.precio)}</p>
++            <div class="revista-botones">
++              <button type="button" class="revista-btn-ver" data-i="${i}">Ver más</button>
++              <button type="button" class="revista-btn-compartir" data-i="${i}">📤 Compartir</button>
++            </div>
++          </div>
++        `;
++        libroEl.appendChild(pagina);
++      });
++
++      const ancho = Math.min(300, Math.round((marcoRef.current?.clientWidth ?? 320) * 0.92));
++      instancia = new PageFlip(libroEl, {
++        width: ancho,
++        height: Math.round(ancho * 1.4),
++        size: "fixed",
++        usePortrait: true,
++        showCover: false,
++        maxShadowOpacity: 0.5,
++        flippingTime: 700,
++        mobileScrollSupport: false,
++      }) as unknown as PageFlipInstancia;
++      instancia.loadFromHTML(libroEl.querySelectorAll(".revista-pagina"));
++      instancia.on("flip", (e) => setPagActiva(e.data));
++      pageFlipRef.current = instancia;
++      setPagActiva(0);
++    })();
++
++    return () => {
++      destruido = true;
++      instancia?.destroy();
++      pageFlipRef.current = null;
++    };
++  }, [productos]);
++
++  useEffect(() => {
++    const libroEl = libroRef.current;
++    if (!libroEl || !productos) return;
++    function onClick(e: MouseEvent) {
++      const btn = (e.target as HTMLElement).closest("button[data-i]") as HTMLElement | null;
++      if (!btn || !productos) return;
++      const i = Number(btn.dataset.i);
++      const p = productos[i];
++      if (!p) return;
++      if (btn.classList.contains("revista-btn-ver")) setDetalle(p);
++      if (btn.classList.contains("revista-btn-compartir")) compartir(p);
++    }
++    libroEl.addEventListener("click", onClick);
++    return () => libroEl.removeEventListener("click", onClick);
++  }, [productos]);
++
++  function compartir(p: Producto) {
++    const texto = `Mira "${p.nombre}" -- ${formatoPrecio(p.precio)}`;
++    if (navigator.share) {
++      navigator.share({ title: p.nombre, text: texto }).catch(() => {});
++    } else {
++      alert("Desde el celular del cliente aquí se abre el menú para compartir por WhatsApp, etc.");
++    }
++  }
++
++  if (error) {
++    return <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3">{error}</p>;
++  }
++
++  if (!productos) {
++    return <p className="text-sm text-gray-400">Cargando…</p>;
++  }
++
++  if (productos.length === 0) {
++    return (
++      <p className="text-sm text-gray-400">
++        Todavía no has subido ningún producto -- súbelos primero en &quot;Productos&quot; para que aparezcan aquí.
++      </p>
++    );
++  }
++
++  return (
++    <div className="revista-wrap">
++      <div className="revista-marco" ref={marcoRef}>
++        <div className="revista-lomo" />
++        <div ref={libroRef} />
++        <div className="revista-canto-der" />
++      </div>
++      <div className="revista-indicadores">
++        {productos.map((p, i) => (
++          <span key={p.id} className={i === pagActiva ? "activo" : ""} />
++        ))}
++      </div>
++
++      {detalle && (
++        <div className="revista-modal" onClick={(e) => e.target === e.currentTarget && setDetalle(null)}>
++          <div className="revista-tarjeta">
++            <div className="revista-foto-grande">
++              {detalle.fotos[0] ? (
++                // eslint-disable-next-line @next/next/no-img-element
++                <img src={detalle.fotos[0].url} alt="" />
++              ) : (
++                <span>🧴</span>
++              )}
++            </div>
++            <div className="revista-cuerpo">
++              <h2>{detalle.nombre}</h2>
++              <p className="revista-precio">{formatoPrecio(detalle.precio)}</p>
++              {detalle.descripcion && <p className="revista-desc">{detalle.descripcion}</p>}
++              <button type="button" className="revista-btn-ver" onClick={() => compartir(detalle)}>
++                📤 Compartir
++              </button>
++            </div>
++            <button type="button" className="revista-cerrar" onClick={() => setDetalle(null)}>
++              Cerrar
++            </button>
++          </div>
++        </div>
++      )}
++
++      <style jsx global>{`
++        .revista-wrap {
++          display: flex;
++          flex-direction: column;
++          align-items: center;
++          padding: 24px 0 8px;
++          background: radial-gradient(circle at 50% 0%, #16231b, #0e1410 60%);
++          border-radius: 16px;
++        }
++        .revista-marco {
++          position: relative;
++          display: flex;
++          align-items: stretch;
++          filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.5));
++        }
++        .revista-lomo {
++          width: 30px;
++          flex-shrink: 0;
++          margin-right: -6px;
++          border-radius: 999px;
++          background: linear-gradient(
++            90deg,
++            #b8b0a0 0%,
++            #f6f3ea 22%,
++            #fffefa 34%,
++            #d9d2c0 52%,
++            #8d8572 68%,
++            #ada69a 80%,
++            #cfc8b8 100%
++          );
++          box-shadow: inset -3px 0 5px rgba(0, 0, 0, 0.25), inset 2px 0 4px rgba(255, 255, 255, 0.5),
++            2px 4px 10px rgba(0, 0, 0, 0.35);
++          position: relative;
++          z-index: 0;
++        }
++        .revista-canto-der {
++          position: absolute;
++          top: 7px;
++          bottom: 7px;
++          right: -9px;
++          width: 9px;
++          background: repeating-linear-gradient(90deg, #e7e2d4 0px, #e7e2d4 1.5px, #cfc9b8 1.5px, #cfc9b8 3px);
++          border-radius: 0 3px 3px 0;
++          box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.25);
++        }
++        .revista-marco > div:nth-child(2) {
++          position: relative;
++          z-index: 1;
++        }
++        .revista-pagina {
++          position: relative;
++          background: #fbf9f4;
++          color: #241f18;
++          display: flex;
++          flex-direction: column;
++          overflow: hidden;
++        }
++        .revista-foto {
++          flex: 1;
++          background: #e9e4d8;
++          display: flex;
++          align-items: center;
++          justify-content: center;
++          font-size: 4rem;
++        }
++        .revista-foto img {
++          width: 100%;
++          height: 100%;
++          object-fit: cover;
++        }
++        .revista-info {
++          padding: 16px 18px 18px;
++          border-top: 1px solid rgba(0, 0, 0, 0.08);
++        }
++        .revista-nombre {
++          font-weight: 700;
++          font-size: 1.05rem;
++          margin: 0 0 2px;
++        }
++        .revista-precio {
++          color: #3fae6b;
++          font-weight: 700;
++          font-size: 1.1rem;
++          margin: 0 0 10px;
++        }
++        .revista-botones {
++          display: flex;
++          gap: 8px;
++        }
++        .revista-botones button,
++        button.revista-btn-ver,
++        button.revista-btn-compartir {
++          flex: 1;
++          border: none;
++          border-radius: 10px;
++          padding: 10px 0;
++          font-size: 0.85rem;
++          font-weight: 600;
++          cursor: pointer;
++        }
++        .revista-btn-ver {
++          background: #3fae6b;
++          color: white;
++        }
++        .revista-btn-compartir {
++          background: #ece7da;
++          color: #241f18;
++        }
++        .revista-indicadores {
++          display: flex;
++          gap: 6px;
++          margin-top: 18px;
++          margin-bottom: 20px;
++        }
++        .revista-indicadores span {
++          width: 7px;
++          height: 7px;
++          border-radius: 50%;
++          background: rgba(255, 255, 255, 0.25);
++        }
++        .revista-indicadores span.activo {
++          background: #3fae6b;
++        }
++        .revista-modal {
++          position: fixed;
++          inset: 0;
++          background: rgba(0, 0, 0, 0.6);
++          display: flex;
++          align-items: center;
++          justify-content: center;
++          padding: 20px;
++          z-index: 10;
++        }
++        .revista-tarjeta {
++          background: #fbf9f4;
++          color: #241f18;
++          border-radius: 16px;
++          max-width: 340px;
++          width: 100%;
++          overflow: hidden;
++        }
++        .revista-foto-grande {
++          height: 200px;
++          background: #e9e4d8;
++          display: flex;
++          align-items: center;
++          justify-content: center;
++          font-size: 4.5rem;
++        }
++        .revista-foto-grande img {
++          width: 100%;
++          height: 100%;
++          object-fit: cover;
++        }
++        .revista-cuerpo {
++          padding: 16px 18px 18px;
++        }
++        .revista-cuerpo h2 {
++          margin: 0 0 6px;
++          font-size: 1.15rem;
++        }
++        .revista-desc {
++          font-size: 0.88rem;
++          color: #514a3d;
++          line-height: 1.4;
++          margin: 0 0 14px;
++        }
++        .revista-cerrar {
++          margin: 0 18px 18px;
++          width: calc(100% - 36px);
++          border: none;
++          background: rgba(0, 0, 0, 0.06);
++          color: #241f18;
++          border-radius: 10px;
++          padding: 10px 0;
++          font-size: 0.85rem;
++          cursor: pointer;
++        }
++      `}</style>
++    </div>
++  );
++}
+diff --git a/src/app/(master)/master/asistente-whatsapp/revista/page.tsx b/src/app/(master)/master/asistente-whatsapp/revista/page.tsx
+new file mode 100644
+index 0000000..aa57cfc
+--- /dev/null
++++ b/src/app/(master)/master/asistente-whatsapp/revista/page.tsx
+@@ -0,0 +1,37 @@
++import Link from "next/link";
++import { redirect } from "next/navigation";
++import { esBotSlugValido, botVendeProductos } from "@/lib/whatsapp-bot/bots";
++import { RevistaPanel } from "./RevistaPanel";
++import "./stPageFlip.css";
++
++// Pantalla "revista": muestra los productos reales de este bot como si
++// fueran paginas de una revista digital que se pueden voltear, con
++// "Ver mas" (detalle completo) y "Compartir" por producto -- es la
++// Pieza 2 de lo que pidio Vic (la Pieza 3, conectar esto al chat real
++// del cliente, va aparte). Usa la misma fuente de datos que el panel
++// de "Productos" (tabla productos + producto_fotos).
++export default async function RevistaPage({
++  searchParams,
++}: {
++  searchParams: Promise<{ bot?: string }>;
++}) {
++  const { bot } = await searchParams;
++  if (!esBotSlugValido(bot) || !botVendeProductos(bot)) redirect("/master/asistente-whatsapp");
++
++  return (
++    <div className="max-w-2xl space-y-6">
++      <div>
++        <Link href={`/master/asistente-whatsapp?bot=${bot}`} className="text-sm text-blue-600 hover:underline">
++          ← Menú del bot
++        </Link>
++        <h1 className="text-2xl font-bold text-gray-900 mt-1">Revista</h1>
++        <p className="text-sm text-gray-500 mt-1">
++          Así se vería tu catálogo como revista -- de aquí nada más se ve y se revisa; los productos se suben y editan
++          en &quot;Productos&quot;.
++        </p>
++      </div>
++
++      <RevistaPanel bot={bot} />
++    </div>
++  );
++}
+diff --git a/src/app/(master)/master/asistente-whatsapp/revista/stPageFlip.css b/src/app/(master)/master/asistente-whatsapp/revista/stPageFlip.css
+new file mode 100644
+index 0000000..bc2ede5
+--- /dev/null
++++ b/src/app/(master)/master/asistente-whatsapp/revista/stPageFlip.css
+@@ -0,0 +1,65 @@
++/* CSS de la libreria "page-flip" (https://github.com/Nodlik/StPageFlip,
++   MIT) -- copiado aqui tal cual porque el paquete no publica un .css
++   suelto en su carpeta "dist", nada mas el JS. Son nada mas las clases
++   que la libreria le pone a sus propios elementos internos. */
++.stf__parent {
++  position: relative;
++  display: block;
++  box-sizing: border-box;
++  transform: translateZ(0);
++
++  -ms-touch-action: pan-y;
++  touch-action: pan-y;
++}
++
++.sft__wrapper {
++  position: relative;
++  width: 100%;
++  box-sizing: border-box;
++}
++
++.stf__parent canvas {
++  position: absolute;
++  width: 100%;
++  height: 100%;
++  left: 0;
++  top: 0;
++}
++
++.stf__block {
++  position: absolute;
++  width: 100%;
++  height: 100%;
++  box-sizing: border-box;
++  perspective: 2000px;
++}
++
++.stf__item {
++  display: none;
++  position: absolute;
++  transform-style: preserve-3d;
++}
++
++.stf__outerShadow {
++  position: absolute;
++  left: 0;
++  top: 0;
++}
++
++.stf__innerShadow {
++  position: absolute;
++  left: 0;
++  top: 0;
++}
++
++.stf__hardShadow {
++  position: absolute;
++  left: 0;
++  top: 0;
++}
++
++.stf__hardInnerShadow {
++  position: absolute;
++  left: 0;
++  top: 0;
++}
+diff --git a/src/types/page-flip.d.ts b/src/types/page-flip.d.ts
+new file mode 100644
+index 0000000..753a9c7
+--- /dev/null
++++ b/src/types/page-flip.d.ts
+@@ -0,0 +1,22 @@
++// La libreria "page-flip" (https://github.com/Nodlik/StPageFlip) no
++// trae sus propios tipos de TypeScript -- esto es nada mas lo minimo
++// que usamos de ella (ver RevistaPanel.tsx), no la API completa.
++declare module "page-flip" {
++  export interface PageFlipSetting {
++    width: number;
++    height: number;
++    size?: "fixed" | "stretch";
++    usePortrait?: boolean;
++    showCover?: boolean;
++    maxShadowOpacity?: number;
++    flippingTime?: number;
++    mobileScrollSupport?: boolean;
++  }
++
++  export class PageFlip {
++    constructor(el: HTMLElement, settings: PageFlipSetting);
++    loadFromHTML(pages: NodeListOf<HTMLElement> | HTMLElement[]): void;
++    on(event: "flip", cb: (e: { data: number }) => void): void;
++    destroy(): void;
++  }
++}
+-- 
+2.43.0
+

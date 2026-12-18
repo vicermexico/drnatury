@@ -1,0 +1,372 @@
+From ce8cc7ac9717e412878bdfff642971b6b1c86a4e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 24 Nov 2026 23:25:23 +0000
+Subject: [PATCH] feat: mensaje inicial del anuncio ahora se edita en Master
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Vic pidio poder cambiar el mensaje que se manda solo cuando alguien
+entra al chat desde el anuncio de Facebook/Instagram ("B3 - ¡Hola!
+¿Podrian darme mas informacion?"), que antes estaba fijo en el codigo
+(src/lib/whatsapp-bot/mensajes.ts).
+
+- Migracion: nueva columna whatsapp_bots.mensaje_inicial_anuncio
+  (default = el texto que ya se usaba, para no cambiar nada de lo que
+  ya esta funcionando).
+- Master -> Perfil del chat: nuevo campo editable (mismo patron de
+  lapiz que ya tenian el nombre y el link de Facebook).
+- El chat publico (/chat y /barak-flex) y el chat de entrenamiento de
+  Master (Probar y entrenar al bot) ahora usan el mensaje configurado
+  de cada bot en vez del texto fijo.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HHzbDHHwyKUN83aGpqSRY8
+---
+ .../asistente-whatsapp/AsistenteChatDemo.tsx  | 14 +++-
+ .../asistente-whatsapp/ChatPerfilEditor.tsx   | 66 ++++++++++++++++++-
+ .../master/asistente-whatsapp/perfil/page.tsx |  3 +-
+ .../master/asistente-whatsapp/probar/page.tsx | 10 ++-
+ src/app/api/master/bot-demo/perfil/route.ts   |  4 ++
+ src/app/barak-flex/page.tsx                   |  3 +-
+ src/app/chat/PublicChatDemo.tsx               | 15 +++--
+ src/app/chat/page.tsx                         |  3 +-
+ ...1124000012_bot_mensaje_inicial_anuncio.sql |  9 +++
+ 9 files changed, 115 insertions(+), 12 deletions(-)
+ create mode 100644 supabase/migrations/20261124000012_bot_mensaje_inicial_anuncio.sql
+
+diff --git a/src/app/(master)/master/asistente-whatsapp/AsistenteChatDemo.tsx b/src/app/(master)/master/asistente-whatsapp/AsistenteChatDemo.tsx
+index 53f12ee..25dee4a 100644
+--- a/src/app/(master)/master/asistente-whatsapp/AsistenteChatDemo.tsx
++++ b/src/app/(master)/master/asistente-whatsapp/AsistenteChatDemo.tsx
+@@ -32,7 +32,15 @@ function esperar(ms: number) {
+ 
+ let siguienteId = 1;
+ 
+-export function AsistenteChatDemo({ bot }: { bot: string }) {
++export function AsistenteChatDemo({
++  bot,
++  mensajeInicialAnuncio = MENSAJE_INICIAL_ANUNCIO,
++}: {
++  bot: string;
++  // El mismo que edita Vic en Master -> Perfil del chat (ver
++  // ChatPerfilEditor.tsx) -- si no se manda, se usa el de siempre.
++  mensajeInicialAnuncio?: string;
++}) {
+   const [mensajes, setMensajes] = useState<MensajeUI[]>([]);
+   const [estado, setEstado] = useState<EstadoAgendado>(ESTADO_INICIAL);
+   const [input, setInput] = useState("");
+@@ -52,7 +60,7 @@ export function AsistenteChatDemo({ bot }: { bot: string }) {
+   // al anuncio -- asi Master ve desde el primer momento exactamente lo
+   // mismo que veria un paciente, sin tener que escribirlo el mismo.
+   useEffect(() => {
+-    enviarMensaje(MENSAJE_INICIAL_ANUNCIO, ESTADO_INICIAL);
++    enviarMensaje(mensajeInicialAnuncio, ESTADO_INICIAL);
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, []);
+ 
+@@ -136,7 +144,7 @@ export function AsistenteChatDemo({ bot }: { bot: string }) {
+     // pasa el estado de arranque de una vez (ver nota en enviarMensaje)
+     // para no mandarlo con el estado de la conversacion que se acaba
+     // de borrar.
+-    enviarMensaje(MENSAJE_INICIAL_ANUNCIO, ESTADO_INICIAL);
++    enviarMensaje(mensajeInicialAnuncio, ESTADO_INICIAL);
+   }
+ 
+   function abrirCorreccion(m: MensajeUI) {
+diff --git a/src/app/(master)/master/asistente-whatsapp/ChatPerfilEditor.tsx b/src/app/(master)/master/asistente-whatsapp/ChatPerfilEditor.tsx
+index 40f6419..95bfe62 100644
+--- a/src/app/(master)/master/asistente-whatsapp/ChatPerfilEditor.tsx
++++ b/src/app/(master)/master/asistente-whatsapp/ChatPerfilEditor.tsx
+@@ -13,6 +13,7 @@ interface Props {
+   nombreInicial: string;
+   fotoInicial: string | null;
+   facebookUrlInicial: string | null;
++  mensajeInicialAnuncioInicial: string;
+ }
+ 
+ type Status = "idle" | "loading" | "ok" | "error";
+@@ -56,19 +57,29 @@ function Lapiz({ onClick, title }: { onClick: () => void; title: string }) {
+   );
+ }
+ 
+-export function ChatPerfilEditor({ bot, nombreInicial, fotoInicial, facebookUrlInicial }: Props) {
++export function ChatPerfilEditor({
++  bot,
++  nombreInicial,
++  fotoInicial,
++  facebookUrlInicial,
++  mensajeInicialAnuncioInicial,
++}: Props) {
+   const [nombre, setNombre] = useState(nombreInicial);
+   const [foto, setFoto] = useState<string | null>(fotoInicial);
+   const [facebookUrl, setFacebookUrl] = useState<string | null>(facebookUrlInicial);
++  const [mensajeInicialAnuncio, setMensajeInicialAnuncio] = useState(mensajeInicialAnuncioInicial);
+ 
+   const [editandoNombre, setEditandoNombre] = useState(false);
+   const [borradorNombre, setBorradorNombre] = useState(nombreInicial);
+   const [editandoFacebook, setEditandoFacebook] = useState(false);
+   const [borradorFacebook, setBorradorFacebook] = useState(facebookUrlInicial ?? "");
++  const [editandoMensajeInicial, setEditandoMensajeInicial] = useState(false);
++  const [borradorMensajeInicial, setBorradorMensajeInicial] = useState(mensajeInicialAnuncioInicial);
+ 
+   const [statusNombre, setStatusNombre] = useState<Status>("idle");
+   const [statusFoto, setStatusFoto] = useState<Status>("idle");
+   const [statusFacebook, setStatusFacebook] = useState<Status>("idle");
++  const [statusMensajeInicial, setStatusMensajeInicial] = useState<Status>("idle");
+ 
+   const inputFotoRef = useRef<HTMLInputElement>(null);
+ 
+@@ -98,6 +109,19 @@ export function ChatPerfilEditor({ bot, nombreInicial, fotoInicial, facebookUrlI
+     }
+   }
+ 
++  async function guardarMensajeInicial() {
++    const valor = borradorMensajeInicial.trim() || "¡Hola! ¿Podrían darme más información?";
++    setStatusMensajeInicial("loading");
++    const ok = await guardarConfig(bot, { mensaje_inicial_anuncio: valor });
++    if (ok) {
++      setMensajeInicialAnuncio(valor);
++      setEditandoMensajeInicial(false);
++      setStatusMensajeInicial("ok");
++    } else {
++      setStatusMensajeInicial("error");
++    }
++  }
++
+   async function cambiarFoto(file: File) {
+     setStatusFoto("loading");
+     try {
+@@ -264,6 +288,46 @@ export function ChatPerfilEditor({ bot, nombreInicial, fotoInicial, facebookUrlI
+           <div className="rounded-xl border border-gray-200 px-4 py-2.5 text-sm text-gray-500">
+             📲 Escribir por WhatsApp <span className="text-[10px] text-gray-400">(fijo, no se edita aquí)</span>
+           </div>
++
++          <div className="pt-2">
++            <p className="text-xs font-medium text-gray-500 mb-1.5">
++              Mensaje que se manda solo cuando alguien entra desde tu anuncio de Facebook/Instagram
++            </p>
++            {!editandoMensajeInicial ? (
++              <div className="flex items-start gap-2 rounded-xl border border-gray-200 px-4 py-2.5">
++                <p className="flex-1 min-w-0 text-sm text-gray-800">{mensajeInicialAnuncio}</p>
++                <Lapiz
++                  title="Cambiar mensaje inicial del anuncio"
++                  onClick={() => {
++                    setBorradorMensajeInicial(mensajeInicialAnuncio);
++                    setEditandoMensajeInicial(true);
++                  }}
++                />
++              </div>
++            ) : (
++              <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 space-y-2">
++                <textarea
++                  value={borradorMensajeInicial}
++                  onChange={(e) => setBorradorMensajeInicial(e.target.value)}
++                  rows={3}
++                  className="w-full rounded-lg border border-blue-200 px-2 py-1.5 text-sm resize-none"
++                  autoFocus
++                />
++                <div className="flex gap-2 justify-end">
++                  <button onClick={() => setEditandoMensajeInicial(false)} className="text-xs px-2 py-1 text-gray-500">
++                    Cancelar
++                  </button>
++                  <button
++                    onClick={guardarMensajeInicial}
++                    disabled={statusMensajeInicial === "loading"}
++                    className="text-xs px-3 py-1 rounded-lg bg-blue-600 text-white disabled:opacity-60"
++                  >
++                    {statusMensajeInicial === "loading" ? "Guardando..." : "Guardar"}
++                  </button>
++                </div>
++              </div>
++            )}
++          </div>
+         </div>
+       </div>
+     </div>
+diff --git a/src/app/(master)/master/asistente-whatsapp/perfil/page.tsx b/src/app/(master)/master/asistente-whatsapp/perfil/page.tsx
+index 35bb8e0..14a12b6 100644
+--- a/src/app/(master)/master/asistente-whatsapp/perfil/page.tsx
++++ b/src/app/(master)/master/asistente-whatsapp/perfil/page.tsx
+@@ -14,7 +14,7 @@ export default async function PerfilChatPage({
+   const admin = createAdminClient();
+   const { data: config } = await admin
+     .from("whatsapp_bots")
+-    .select("chat_perfil_nombre, chat_perfil_foto, anuncio_facebook_url")
++    .select("chat_perfil_nombre, chat_perfil_foto, anuncio_facebook_url, mensaje_inicial_anuncio")
+     .eq("slug", bot)
+     .maybeSingle();
+ 
+@@ -34,6 +34,7 @@ export default async function PerfilChatPage({
+         nombreInicial={config?.chat_perfil_nombre || "DrNatury"}
+         fotoInicial={config?.chat_perfil_foto ?? null}
+         facebookUrlInicial={config?.anuncio_facebook_url ?? null}
++        mensajeInicialAnuncioInicial={config?.mensaje_inicial_anuncio || "¡Hola! ¿Podrían darme más información?"}
+       />
+     </div>
+   );
+diff --git a/src/app/(master)/master/asistente-whatsapp/probar/page.tsx b/src/app/(master)/master/asistente-whatsapp/probar/page.tsx
+index f520d3c..62129e0 100644
+--- a/src/app/(master)/master/asistente-whatsapp/probar/page.tsx
++++ b/src/app/(master)/master/asistente-whatsapp/probar/page.tsx
+@@ -1,6 +1,7 @@
+ import Link from "next/link";
+ import { AsistenteChatDemo } from "../AsistenteChatDemo";
+ import { esBotSlugValido } from "@/lib/whatsapp-bot/bots";
++import { createAdminClient } from "@/lib/supabase/admin";
+ 
+ export default async function ProbarBotPage({
+   searchParams,
+@@ -10,6 +11,13 @@ export default async function ProbarBotPage({
+   const { bot: botParam } = await searchParams;
+   const bot = esBotSlugValido(botParam) ? botParam : "consultas";
+ 
++  const admin = createAdminClient();
++  const { data: config } = await admin
++    .from("whatsapp_bots")
++    .select("mensaje_inicial_anuncio")
++    .eq("slug", bot)
++    .maybeSingle();
++
+   return (
+     <div className="max-w-2xl space-y-6">
+       <div>
+@@ -22,7 +30,7 @@ export default async function ProbarBotPage({
+           NO está conectado a tu WhatsApp real, es solo de prueba.
+         </p>
+       </div>
+-      <AsistenteChatDemo key={bot} bot={bot} />
++      <AsistenteChatDemo key={bot} bot={bot} mensajeInicialAnuncio={config?.mensaje_inicial_anuncio || undefined} />
+     </div>
+   );
+ }
+diff --git a/src/app/api/master/bot-demo/perfil/route.ts b/src/app/api/master/bot-demo/perfil/route.ts
+index 6402373..6a30bcf 100644
+--- a/src/app/api/master/bot-demo/perfil/route.ts
++++ b/src/app/api/master/bot-demo/perfil/route.ts
+@@ -26,6 +26,7 @@ export async function PATCH(request: NextRequest) {
+     chat_perfil_foto?: string | null;
+     anuncio_facebook_url?: string | null;
+     catalogo_como_libro?: boolean;
++    mensaje_inicial_anuncio?: string;
+   };
+   const slug = body.bot ?? "consultas";
+   if (!esBotSlugValido(slug)) {
+@@ -37,6 +38,9 @@ export async function PATCH(request: NextRequest) {
+   if (body.chat_perfil_foto !== undefined) patch.chat_perfil_foto = body.chat_perfil_foto;
+   if (body.anuncio_facebook_url !== undefined) patch.anuncio_facebook_url = body.anuncio_facebook_url;
+   if (body.catalogo_como_libro !== undefined) patch.catalogo_como_libro = body.catalogo_como_libro;
++  if (body.mensaje_inicial_anuncio !== undefined) {
++    patch.mensaje_inicial_anuncio = body.mensaje_inicial_anuncio.trim() || "¡Hola! ¿Podrían darme más información?";
++  }
+ 
+   const admin = createAdminClient();
+   const { error: dbErr } = await admin.from("whatsapp_bots").update(patch).eq("slug", slug);
+diff --git a/src/app/barak-flex/page.tsx b/src/app/barak-flex/page.tsx
+index ee95863..1570e05 100644
+--- a/src/app/barak-flex/page.tsx
++++ b/src/app/barak-flex/page.tsx
+@@ -11,7 +11,7 @@ export default async function BarakFlexPage() {
+   const admin = createAdminClient();
+   const { data: config } = await admin
+     .from("whatsapp_bots")
+-    .select("chat_perfil_nombre, chat_perfil_foto, anuncio_facebook_url")
++    .select("chat_perfil_nombre, chat_perfil_foto, anuncio_facebook_url, mensaje_inicial_anuncio")
+     .eq("slug", "pomada")
+     .maybeSingle();
+ 
+@@ -23,6 +23,7 @@ export default async function BarakFlexPage() {
+           perfilNombre={config?.chat_perfil_nombre || "Pomada Barak Flex"}
+           perfilFoto={config?.chat_perfil_foto ?? null}
+           facebookUrl={config?.anuncio_facebook_url ?? null}
++          mensajeInicialAnuncio={config?.mensaje_inicial_anuncio || undefined}
+         />
+       </div>
+     </div>
+diff --git a/src/app/chat/PublicChatDemo.tsx b/src/app/chat/PublicChatDemo.tsx
+index c657f62..622f562 100644
+--- a/src/app/chat/PublicChatDemo.tsx
++++ b/src/app/chat/PublicChatDemo.tsx
+@@ -137,10 +137,13 @@ const ESTADO_INICIAL: EstadoAgendado = { fase: "inicio" };
+ // bienvenida y va directo a la pregunta de consultorio/domicilio.
+ const MENSAJE_INICIAL_AGENDAR = "Quisiera agendar mi cita";
+ 
+-function obtenerMensajeInicial(): string {
+-  if (typeof window === "undefined") return MENSAJE_INICIAL_ANUNCIO;
++// mensajeAnuncio: lo que Vic haya configurado para este bot en Master
++// -> Perfil del chat (mensaje_inicial_anuncio); si no ha configurado
++// nada todavia, se usa el de siempre (MENSAJE_INICIAL_ANUNCIO).
++function obtenerMensajeInicial(mensajeAnuncio: string): string {
++  if (typeof window === "undefined") return mensajeAnuncio;
+   const params = new URLSearchParams(window.location.search);
+-  return params.get("origen") === "inicio" ? MENSAJE_INICIAL_AGENDAR : MENSAJE_INICIAL_ANUNCIO;
++  return params.get("origen") === "inicio" ? MENSAJE_INICIAL_AGENDAR : mensajeAnuncio;
+ }
+ 
+ function obtenerOrigen(): "inicio" | "anuncio" {
+@@ -325,6 +328,9 @@ interface PublicChatDemoProps {
+   perfilNombre?: string;
+   perfilFoto?: string | null;
+   facebookUrl?: string | null;
++  // Mensaje editable en Master -> Perfil del chat (ver
++  // ChatPerfilEditor.tsx); si no se manda, se usa el de siempre.
++  mensajeInicialAnuncio?: string;
+ }
+ 
+ export function PublicChatDemo({
+@@ -332,6 +338,7 @@ export function PublicChatDemo({
+   perfilNombre = "DrNatury",
+   perfilFoto = null,
+   facebookUrl = null,
++  mensajeInicialAnuncio = MENSAJE_INICIAL_ANUNCIO,
+ }: PublicChatDemoProps) {
+   const [mensajes, setMensajes] = useState<MensajeUI[]>([]);
+   const [estado, setEstado] = useState<EstadoAgendado>(ESTADO_INICIAL);
+@@ -369,7 +376,7 @@ export function PublicChatDemo({
+   // Se calcula una sola vez, al montar en el navegador: si viene del
+   // boton "Agenda tu cita" de la pagina de inicio (?origen=inicio) o
+   // del link normal de anuncio (sin ese query param).
+-  const [mensajeInicial] = useState<string>(obtenerMensajeInicial);
++  const [mensajeInicial] = useState<string>(() => obtenerMensajeInicial(mensajeInicialAnuncio));
+   const [origen] = useState<"inicio" | "anuncio">(obtenerOrigen);
+   const [codigoAnuncio] = useState<string | null>(obtenerCodigoAnuncio);
+   const [conversacionId, setConversacionId] = useState<string>(
+diff --git a/src/app/chat/page.tsx b/src/app/chat/page.tsx
+index dd5f67d..49cf405 100644
+--- a/src/app/chat/page.tsx
++++ b/src/app/chat/page.tsx
+@@ -19,7 +19,7 @@ export default async function DemoWhatsappPage() {
+   const admin = createAdminClient();
+   const { data: config } = await admin
+     .from("whatsapp_bots")
+-    .select("chat_perfil_nombre, chat_perfil_foto, anuncio_facebook_url")
++    .select("chat_perfil_nombre, chat_perfil_foto, anuncio_facebook_url, mensaje_inicial_anuncio")
+     .eq("slug", "consultas")
+     .maybeSingle();
+ 
+@@ -34,6 +34,7 @@ export default async function DemoWhatsappPage() {
+           perfilNombre={config?.chat_perfil_nombre || "DrNatury"}
+           perfilFoto={config?.chat_perfil_foto ?? null}
+           facebookUrl={config?.anuncio_facebook_url ?? null}
++          mensajeInicialAnuncio={config?.mensaje_inicial_anuncio || undefined}
+         />
+       </div>
+     </div>
+diff --git a/supabase/migrations/20261124000012_bot_mensaje_inicial_anuncio.sql b/supabase/migrations/20261124000012_bot_mensaje_inicial_anuncio.sql
+new file mode 100644
+index 0000000..a9eac18
+--- /dev/null
++++ b/supabase/migrations/20261124000012_bot_mensaje_inicial_anuncio.sql
+@@ -0,0 +1,9 @@
++-- Vic pidio poder editar el, antes fijo en el codigo (ver
++-- src/lib/whatsapp-bot/mensajes.ts), mensaje que se manda solo cuando
++-- alguien entra al chat desde el anuncio de Facebook/Instagram
++-- ("B3 - ¡Hola! ¿Podrían darme más información?") -- ahora cada bot
++-- guarda el suyo y lo edita desde Master -> Perfil del chat.
++alter table whatsapp_bots
++  add column if not exists mensaje_inicial_anuncio text not null default 'B3 - ¡Hola! ¿Podrían darme más información?';
++
++notify pgrst, 'reload schema';
+-- 
+2.43.0
+

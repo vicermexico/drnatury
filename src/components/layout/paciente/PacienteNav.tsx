@@ -4,8 +4,9 @@ import { usePathname } from "next/navigation";
 
 const LINKS = [
   { href: "/paciente/citas",           icon: "calendario", label: "Mis citas", raised: false },
-  { href: "/paciente/agua-energetica", icon: "vaso",       label: "Activar",   raised: false },
+  { href: "/paciente/receta",          icon: "receta",     label: "Mi dieta",  raised: false },
   { href: "/paciente/agendar",         icon: "mas",        label: "Agendar",   raised: true  },
+  { href: "/paciente/agua-energetica", icon: "vaso",       label: "Activar",   raised: false },
   { href: "/paciente/perfil",          icon: "perfil",     label: "Mi perfil", raised: false },
 ] as const;
 
@@ -106,6 +107,16 @@ function NavIcon({ type, active, raised }: { type: string; active: boolean; rais
           opacity="0.9"
         />
         <path d="M6.5 3h11" stroke={stroke} strokeWidth={sw} strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (type === "receta") {
+    // Plato con tenedor y cuchillo, para "Mi dieta"
+    return (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+        <circle cx="12.5" cy="12" r="7.3" stroke={stroke} strokeWidth={sw} />
+        <path d="M5.2 4.5v5.2a1.6 1.6 0 0 0 3.2 0V4.5" stroke={stroke} strokeWidth="1.4" strokeLinecap="round" />
+        <path d="M6.8 4.5v15" stroke={stroke} strokeWidth="1.4" strokeLinecap="round" />
       </svg>
     );
   }

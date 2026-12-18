@@ -1,0 +1,109 @@
+From f6ae14697b745f7f6ae1b8ff29d026681395e165 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 17 Nov 2026 19:34:37 +0000
+Subject: [PATCH] Bot: si contesta un numero suelto, usa la hora exacta ya
+ ofrecida
+
+Vic probo pidiendo cita para hoy, el bot ofrecio "03:00 p.m., 03:30
+p.m., 04:00 p.m., 04:30 p.m." y al contestar solo "4" el resumen
+final puso "4:00 am" en vez de "4:00 pm" -- el bot estaba adivinando
+am/pm por el turno (manana/tarde) que se supuso antes, y esa
+suposicion no siempre coincide con las horas reales que ya se
+ofrecieron (sobre todo el mismo dia de hoy).
+
+Ahora se guardan las opciones que se le ofrecieron (opcionesHorario)
+y, si contesta con un numero que coincide con alguna de esas horas,
+se usa esa misma tal cual -- ya no se adivina. Solo si no hay
+coincidencia (por ejemplo dice una hora que no estaba en la lista)
+se sigue usando el turno como respaldo.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HHzbDHHwyKUN83aGpqSRY8
+---
+ src/lib/whatsapp-bot/disponibilidad.ts | 17 +++++++++++++++++
+ src/lib/whatsapp-bot/engine.ts         | 16 +++++++++-------
+ 2 files changed, 26 insertions(+), 7 deletions(-)
+
+diff --git a/src/lib/whatsapp-bot/disponibilidad.ts b/src/lib/whatsapp-bot/disponibilidad.ts
+index 4f00ddb..e008f64 100644
+--- a/src/lib/whatsapp-bot/disponibilidad.ts
++++ b/src/lib/whatsapp-bot/disponibilidad.ts
+@@ -195,3 +195,20 @@ export function formatearHora(texto: string, turno: Turno): string {
+ 
+   return `${hora}:${minutos} ${esPM ? "pm" : "am"}`;
+ }
++
++// Si la persona contesta con un numero suelto (ej. "4") que coincide
++// con una de las horas que el bot ya le ofrecio (ej. "04:00 p.m."),
++// se usa esa opcion tal cual -- es mas confiable que adivinar am/pm
++// por el turno, sobre todo el mismo dia de hoy donde el turno real
++// puede no coincidir con el que se supuso al preguntar el dia.
++export function buscarEnOpcionesOfrecidas(texto: string, opciones: string[] | undefined): string | null {
++  if (!opciones || opciones.length === 0) return null;
++  const m = texto.match(/\d{1,2}/);
++  if (!m) return null;
++  const buscado = parseInt(m[0], 10);
++  const encontrada = opciones.find((op) => {
++    const om = op.match(/^0?(\d{1,2})/);
++    return om ? parseInt(om[1], 10) === buscado : false;
++  });
++  return encontrada ?? null;
++}
+diff --git a/src/lib/whatsapp-bot/engine.ts b/src/lib/whatsapp-bot/engine.ts
+index 1a82f94..88c4a93 100644
+--- a/src/lib/whatsapp-bot/engine.ts
++++ b/src/lib/whatsapp-bot/engine.ts
+@@ -1,5 +1,5 @@
+ import "server-only";
+-import { obtenerHorariosDisponibles, interpretarFecha, interpretarTurno, formatFechaBonita, formatearHora, hoyCST, horaActualCST, type Turno } from "./disponibilidad";
++import { obtenerHorariosDisponibles, interpretarFecha, interpretarTurno, formatFechaBonita, formatearHora, buscarEnOpcionesOfrecidas, hoyCST, horaActualCST, type Turno } from "./disponibilidad";
+ 
+ // "Cerebro" del asistente de WhatsApp -- lo usa la pagina de demo/entrenamiento
+ // en /master/asistente-whatsapp (texto por ahora, nada conectado a WhatsApp
+@@ -23,6 +23,7 @@ export interface EstadoAgendado {
+   dia?: string;
+   fechaResuelta?: string; // "YYYY-MM-DD", cuando se pudo entender bien el dia
+   turnoResuelto?: Turno;
++  opcionesHorario?: string[]; // las horas que se le ofrecieron, para leer bien si contesta con un numero suelto
+   hora?: string;
+   esperaConfirmacionAgendar?: boolean;
+ }
+@@ -286,15 +287,16 @@ async function calcularRespuestaBase(
+             const nuevoEstado: EstadoAgendado = { ...estado, dia: mensaje.trim() };
+             return { respuesta: "Mmm, ya no tengo horario libre para hoy. ¿Para qué otro día le gustaría agendar?", nuevoEstado };
+           }
+-          const opciones = horarios.slice(0, 4).join(", ");
++          const opcionesLista = horarios.slice(0, 4);
+           const nuevoEstado: EstadoAgendado = {
+             ...estado,
+             paso: "hora",
+             dia: mensaje.trim(),
+             fechaResuelta: fechaStr,
+             turnoResuelto: turnoImplicito,
++            opcionesHorario: opcionesLista,
+           };
+-          return { respuesta: `Tengo disponible hoy: ${opciones}. ¿Cuál le queda mejor?`, nuevoEstado };
++          return { respuesta: `Tengo disponible hoy: ${opcionesLista.join(", ")}. ¿Cuál le queda mejor?`, nuevoEstado };
+         }
+         const nuevoEstado: EstadoAgendado = { ...estado, paso: "turno", dia: mensaje.trim() };
+         return { respuesta: "¿Le gustaría por la mañana o por la tarde?", nuevoEstado };
+@@ -316,12 +318,12 @@ async function calcularRespuestaBase(
+             nuevoEstado,
+           };
+         }
+-        const opciones = horarios.slice(0, 4).join(", ");
+-        const nuevoEstado: EstadoAgendado = { ...estado, paso: "hora", fechaResuelta: fechaStr, turnoResuelto: turno };
+-        return { respuesta: `Tengo disponible: ${opciones}. ¿Cuál le queda mejor?`, nuevoEstado };
++        const opcionesLista = horarios.slice(0, 4);
++        const nuevoEstado: EstadoAgendado = { ...estado, paso: "hora", fechaResuelta: fechaStr, turnoResuelto: turno, opcionesHorario: opcionesLista };
++        return { respuesta: `Tengo disponible: ${opcionesLista.join(", ")}. ¿Cuál le queda mejor?`, nuevoEstado };
+       }
+       case "hora": {
+-        const horaBonita = formatearHora(mensaje, estado.turnoResuelto ?? null);
++        const horaBonita = buscarEnOpcionesOfrecidas(mensaje, estado.opcionesHorario) ?? formatearHora(mensaje, estado.turnoResuelto ?? null);
+         const nuevoEstado: EstadoAgendado = { ...estado, paso: "nombre", hora: horaBonita };
+         return { respuesta: "¿A qué nombre le agendo la cita?", nuevoEstado };
+       }
+-- 
+2.43.0
+
