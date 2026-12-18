@@ -8,6 +8,11 @@ interface SeleccionSimple {
   nombre: string;
 }
 
+// Padecimiento "En General": alimentos basicos y seguros que sirven de
+// punto de partida conservador para cualquier padecimiento nuevo que una
+// terapeuta escriba y que todavia no este clasificado en el catalogo.
+const PADECIMIENTO_EN_GENERAL_ID = "d59ccda8-8c60-4276-a18b-28c9aec83bfe";
+
 export async function POST(request: NextRequest) {
   const { error, userId } = await guardRole("TERAPEUTA");
   if (error) return error;
@@ -20,6 +25,7 @@ export async function POST(request: NextRequest) {
     estatura_cm?: number | null;
     peso_kg?: number | null;
     padecimientos?: SeleccionSimple[];
+    padecimiento_nuevo_nombre?: string | null;
     nutrientes?: SeleccionSimple[];
     productos_necesarios?: string | null;
     observaciones?: string | null;
@@ -33,6 +39,66 @@ export async function POST(request: NextRequest) {
   }
 
   const admin = createAdminClient();
+
+  // Si la terapeuta escribio un padecimiento que no esta en la lista,
+  // lo damos de alta como "pendiente de revisar" y le copiamos, como punto
+  // de partida seguro, los mismos alimentos basicos de "En General" -- asi
+  // la dieta no sale vacia mientras el master investiga y afina ese
+  // padecimiento con productos especificos.
+  let padecimientosFinal: SeleccionSimple[] = body.padecimientos ?? [];
+  const nombreNuevo = body.padecimiento_nuevo_nombre?.trim();
+
+  if (nombreNuevo) {
+    const { data: existente } = await admin
+      .from("padecimientos")
+      .select("id, nombre")
+      .ilike("nombre", nombreNuevo)
+      .maybeSingle();
+
+    let padecimientoNuevo: { id: string; nombre: string };
+
+    if (existente) {
+      padecimientoNuevo = existente;
+    } else {
+      const { data: creado, error: crearErr } = await admin
+        .from("padecimientos")
+        .insert({
+          nombre: nombreNuevo,
+          pendiente_revision: true,
+          creado_por_terapeuta_id: userId,
+        })
+        .select("id, nombre")
+        .single();
+
+      if (crearErr || !creado) {
+        return NextResponse.json(
+          { error: "DB_ERROR", message: crearErr?.message || "No se pudo crear el padecimiento nuevo" },
+          { status: 500 }
+        );
+      }
+      padecimientoNuevo = creado;
+
+      // Copiar los alimentos aptos de "En General" como base conservadora.
+      const { data: baseGeneral } = await admin
+        .from("producto_padecimiento")
+        .select("producto_id")
+        .eq("padecimiento_id", PADECIMIENTO_EN_GENERAL_ID)
+        .eq("apto", true);
+
+      if (baseGeneral && baseGeneral.length > 0) {
+        await admin.from("producto_padecimiento").insert(
+          baseGeneral.map((fila) => ({
+            producto_id: fila.producto_id,
+            padecimiento_id: padecimientoNuevo.id,
+            apto: true,
+          }))
+        );
+      }
+    }
+
+    padecimientosFinal = [...padecimientosFinal, padecimientoNuevo];
+  }
+
   const { data, error: dbErr } = await admin
     .from("recetas")
     .insert({
@@ -43,7 +109,7 @@ export async function POST(request: NextRequest) {
       fecha_nacimiento: body.fecha_nacimiento || null,
       estatura_cm: body.estatura_cm ?? null,
       peso_kg: body.peso_kg ?? null,
-      padecimientos: body.padecimientos ?? [],
+      padecimientos: padecimientosFinal,
       nutrientes: body.nutrientes ?? [],
       productos_necesarios: body.productos_necesarios?.trim() || null,
       observaciones: body.observaciones?.trim() || null,

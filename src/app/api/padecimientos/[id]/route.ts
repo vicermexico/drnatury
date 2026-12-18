@@ -14,12 +14,14 @@ export async function PATCH(
     nombre?: string;
     recomendacion?: string;
     orden?: number;
+    pendiente_revision?: boolean;
   };
 
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (typeof body.nombre === "string") update.nombre = body.nombre.trim();
   if (typeof body.recomendacion === "string") update.recomendacion = body.recomendacion;
   if (typeof body.orden === "number") update.orden = body.orden;
+  if (typeof body.pendiente_revision === "boolean") update.pendiente_revision = body.pendiente_revision;
 
   const admin = createAdminClient();
   const { data, error: dbErr } = await admin

@@ -39,6 +39,7 @@ export function RecetaForm({
   const [estaturaCm, setEstaturaCm] = useState("");
   const [pesoKg, setPesoKg] = useState("");
   const [padecimientosSel, setPadecimientosSel] = useState<Set<string>>(new Set());
+  const [padecimientoNuevo, setPadecimientoNuevo] = useState("");
   const [nutrientesSel, setNutrientesSel] = useState<Set<string>>(new Set());
   const [productosNecesarios, setProductosNecesarios] = useState("");
   const [observaciones, setObservaciones] = useState("");
@@ -89,7 +90,7 @@ export function RecetaForm({
       setErrorMsg("Selecciona un paciente de la lista de búsqueda.");
       return;
     }
-    if (padecimientosSel.size === 0 && nutrientesSel.size === 0) {
+    if (padecimientosSel.size === 0 && nutrientesSel.size === 0 && !padecimientoNuevo.trim()) {
       setErrorMsg("Marca al menos un padecimiento o una deficiencia de nutriente.");
       return;
     }
@@ -109,6 +110,7 @@ export function RecetaForm({
           padecimientos: padecimientos
             .filter((p) => padecimientosSel.has(p.id))
             .map((p) => ({ id: p.id, nombre: p.nombre })),
+          padecimiento_nuevo_nombre: padecimientoNuevo.trim() || null,
           nutrientes: nutrientes
             .filter((n) => nutrientesSel.has(n.id))
             .map((n) => ({ id: n.id, nombre: n.nombre })),
@@ -232,6 +234,23 @@ export function RecetaForm({
               {p.nombre}
             </label>
           ))}
+        </div>
+        <div className="mt-3">
+          <label className="block text-xs text-gray-500 mb-1">
+            ¿No ves el padecimiento del paciente en la lista? Escríbelo aquí (opcional)
+          </label>
+          <input
+            className="w-full rounded-md border p-2 text-sm"
+            placeholder="Ej: Migraña crónica"
+            value={padecimientoNuevo}
+            onChange={(e) => setPadecimientoNuevo(e.target.value)}
+          />
+          {padecimientoNuevo.trim() && (
+            <p className="text-xs text-amber-600 mt-1">
+              Se guardará como padecimiento nuevo y por ahora se le armará una dieta
+              general y segura, mientras el master la revisa y la afina.
+            </p>
+          )}
         </div>
       </div>
 

@@ -9,6 +9,7 @@ export default async function RecetaPage() {
   const { data: padecimientos } = await supabase
     .from("padecimientos")
     .select("id, nombre")
+    .eq("pendiente_revision", false)
     .order("orden", { ascending: true })
     .order("nombre", { ascending: true });
 
