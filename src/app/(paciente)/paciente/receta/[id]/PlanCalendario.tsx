@@ -1,0 +1,152 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+interface Comida {
+  id: string;
+  fecha: string;
+  tipo_comida: string;
+  hora: string;
+  cantidad_texto: string | null;
+  producto_marca: string | null;
+  producto_nombre: string | null;
+  producto_imagen: string | null;
+}
+
+const ETIQUETAS: Record<string, string> = {
+  desayuno: "🌅 Desayuno",
+  comida: "🍽️ Comida",
+  snack: "🥨 Snack",
+  cena: "🌙 Cena",
+};
+
+function formatoDiaCorto(fechaISO: string) {
+  const [y, m, d] = fechaISO.split("-").map(Number);
+  const fecha = new Date(y, m - 1, d);
+  return fecha.toLocaleDateString("es-MX", { weekday: "short", day: "2-digit", month: "short" });
+}
+
+function hoyISO() {
+  const hoy = new Date();
+  return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}-${String(
+    hoy.getDate()
+  ).padStart(2, "0")}`;
+}
+
+export function PlanCalendario({
+  fechaInicio,
+  comidas,
+}: {
+  fechaInicio: string;
+  comidas: Comida[];
+}) {
+  const dias = useMemo(() => {
+    const porDia = new Map<string, Comida[]>();
+    for (const c of comidas) {
+      if (!porDia.has(c.fecha)) porDia.set(c.fecha, []);
+      porDia.get(c.fecha)!.push(c);
+    }
+    return Array.from(porDia.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [comidas]);
+
+  const hoy = hoyISO();
+  const diaInicialIdx = Math.max(
+    0,
+    dias.findIndex(([fecha]) => fecha >= hoy)
+  );
+
+  const [diaSeleccionado, setDiaSeleccionado] = useState(
+    dias[diaInicialIdx]?.[0] ?? dias[0]?.[0] ?? null
+  );
+  const [comidaAbierta, setComidaAbierta] = useState<string | null>(null);
+
+  if (dias.length === 0) {
+    return (
+      <p className="text-sm text-gray-500">
+        Todavía no hay un plan de comidas generado para esta receta.
+      </p>
+    );
+  }
+
+  const comidasDelDia = dias.find(([fecha]) => fecha === diaSeleccionado)?.[1] ?? [];
+
+  return (
+    <div>
+      <p className="text-xs text-gray-400 mb-2">
+        Dieta vigente desde el {formatoDiaCorto(fechaInicio)} · 30 días
+      </p>
+
+      <div className="flex gap-2 overflow-x-auto pb-2 mb-4">
+        {dias.map(([fecha]) => {
+          const activo = fecha === diaSeleccionado;
+          const esHoy = fecha === hoy;
+          return (
+            <button
+              key={fecha}
+              onClick={() => {
+                setDiaSeleccionado(fecha);
+                setComidaAbierta(null);
+              }}
+              className={`shrink-0 rounded-lg border px-3 py-2 text-xs text-center ${
+                activo ? "bg-green-600 text-white border-green-600" : "bg-white"
+              } ${esHoy && !activo ? "border-green-500 text-green-700" : ""}`}
+            >
+              {formatoDiaCorto(fecha)}
+              {esHoy && <div className="text-[10px]">Hoy</div>}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="space-y-2">
+        {comidasDelDia.map((c) => {
+          const abierta = comidaAbierta === c.id;
+          const tieneProducto = !!c.producto_nombre;
+          return (
+            <div key={c.id} className="rounded-lg border overflow-hidden">
+              <button
+                className="w-full flex items-center justify-between p-3 text-left"
+                onClick={() => setComidaAbierta(abierta ? null : c.id)}
+              >
+                <div>
+                  <p className="font-medium">{ETIQUETAS[c.tipo_comida] ?? c.tipo_comida}</p>
+                  <p className="text-xs text-gray-400">{c.hora?.slice(0, 5)} hrs</p>
+                </div>
+                <span className="text-gray-400">{abierta ? "▲" : "▼"}</span>
+              </button>
+              {abierta && (
+                <div className="p-3 border-t bg-gray-50">
+                  {tieneProducto ? (
+                    <div className="flex gap-3 items-center">
+                      {c.producto_imagen && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={c.producto_imagen}
+                          alt={c.producto_nombre ?? ""}
+                          className="w-16 h-16 object-cover rounded-md border bg-white"
+                        />
+                      )}
+                      <div>
+                        <p className="font-medium text-sm">
+                          {c.producto_marca ? `${c.producto_marca} — ` : ""}
+                          {c.producto_nombre}
+                        </p>
+                        {c.cantidad_texto && (
+                          <p className="text-sm text-gray-600">{c.cantidad_texto}</p>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-gray-500">
+                      Tu terapeuta todavía no asigna un producto para esta comida.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

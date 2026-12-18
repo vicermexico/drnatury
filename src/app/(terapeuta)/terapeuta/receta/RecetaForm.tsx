@@ -1,246 +1,289 @@
 "use client";
-import { useState, useTransition } from "react";
-import Link from "next/link";
+
+import { useState, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 
 interface Padecimiento {
   id: string;
   nombre: string;
-  recomendacion: string;
 }
 
-function lineasDe(recomendacion: string): string[] {
-  return recomendacion.split("\n").map(l => l.trim()).filter(Boolean);
+interface Nutriente {
+  id: string;
+  nombre: string;
+  tipo: string;
+}
+
+interface PacienteOpcion {
+  id: string;
+  name: string;
+  phone: string | null;
+  birth_date: string | null;
 }
 
 export function RecetaForm({
   padecimientos,
-  whatsappNumber,
+  nutrientes,
 }: {
   padecimientos: Padecimiento[];
-  whatsappNumber: string | null;
+  nutrientes: Nutriente[];
 }) {
-  const [patientName, setPatientName] = useState("");
-  const [patientPhone, setPatientPhone] = useState("");
-  const [fechaNacimiento, setFechaNacimiento] = useState("");
-  const [estatura, setEstatura] = useState("");
-  const [peso, setPeso] = useState("");
-  // seleccion[padecimientoId] = lista de lineas de recomendacion marcadas
-  const [seleccion, setSeleccion] = useState<Record<string, string[]>>({});
-  const [productos, setProductos] = useState("");
+  const router = useRouter();
+
+  const [busqueda, setBusqueda] = useState("");
+  const [opciones, setOpciones] = useState<PacienteOpcion[]>([]);
+  const [buscando, setBuscando] = useState(false);
+  const [paciente, setPaciente] = useState<PacienteOpcion | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [estaturaCm, setEstaturaCm] = useState("");
+  const [pesoKg, setPesoKg] = useState("");
+  const [padecimientosSel, setPadecimientosSel] = useState<Set<string>>(new Set());
+  const [nutrientesSel, setNutrientesSel] = useState<Set<string>>(new Set());
+  const [productosNecesarios, setProductosNecesarios] = useState("");
   const [observaciones, setObservaciones] = useState("");
-  const [error, setError] = useState("");
-  const [isPending, startTransition] = useTransition();
-  const [generada, setGenerada] = useState(false);
 
-  function togglePadecimiento(p: Padecimiento) {
-    setSeleccion(prev => {
-      const next = { ...prev };
-      if (p.id in next) {
-        delete next[p.id];
-      } else {
-        next[p.id] = lineasDe(p.recomendacion);
-      }
-      return next;
-    });
-    setGenerada(false);
-  }
+  const [enviando, setEnviando] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [exito, setExito] = useState<{ id: string } | null>(null);
 
-  function toggleLinea(padecimientoId: string, linea: string) {
-    setSeleccion(prev => {
-      const actuales = prev[padecimientoId] ?? [];
-      const marcada = actuales.includes(linea);
-      return {
-        ...prev,
-        [padecimientoId]: marcada ? actuales.filter(l => l !== linea) : [...actuales, linea],
-      };
-    });
-    setGenerada(false);
-  }
-
-  const padecimientosSeleccionados = padecimientos
-    .filter(p => p.id in seleccion)
-    .map(p => ({ id: p.id, nombre: p.nombre, recomendaciones_marcadas: seleccion[p.id] }));
-
-  function buildMensaje() {
-    const partes: string[] = [`Hola ${patientName}, aquí tu receta de DrNatury:`];
-    for (const p of padecimientosSeleccionados) {
-      partes.push("");
-      partes.push(`*${p.nombre}*`);
-      for (const linea of p.recomendaciones_marcadas) {
-        partes.push(`- ${linea}`);
-      }
-    }
-    if (productos.trim()) {
-      partes.push("");
-      partes.push("*Productos a necesitar:*");
-      partes.push(productos.trim());
-    }
-    if (observaciones.trim()) {
-      partes.push("");
-      partes.push("*Observaciones:*");
-      partes.push(observaciones.trim());
-    }
-    return partes.join("\n");
-  }
-
-  function handleGenerar() {
-    setError("");
-    if (!patientName.trim() || !patientPhone.trim()) {
-      setError("Falta el nombre o el celular del paciente");
+  useEffect(() => {
+    if (paciente) {
+      setOpciones([]);
       return;
     }
-    startTransition(async () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (busqueda.trim().length < 2) {
+      setOpciones([]);
+      return;
+    }
+    debounceRef.current = setTimeout(async () => {
+      setBuscando(true);
+      try {
+        const res = await fetch(`/api/pacientes/buscar?q=${encodeURIComponent(busqueda.trim())}`);
+        const data = await res.json();
+        setOpciones(Array.isArray(data) ? data : []);
+      } catch {
+        setOpciones([]);
+      } finally {
+        setBuscando(false);
+      }
+    }, 350);
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, [busqueda, paciente]);
+
+  function toggle(set: Set<string>, id: string, setter: (s: Set<string>) => void) {
+    const copia = new Set(set);
+    if (copia.has(id)) copia.delete(id);
+    else copia.add(id);
+    setter(copia);
+  }
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (!paciente) {
+      setErrorMsg("Selecciona un paciente de la lista de búsqueda.");
+      return;
+    }
+    if (padecimientosSel.size === 0 && nutrientesSel.size === 0) {
+      setErrorMsg("Marca al menos un padecimiento o una deficiencia de nutriente.");
+      return;
+    }
+
+    setEnviando(true);
+    try {
       const res = await fetch("/api/recetas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          patient_name: patientName.trim(),
-          patient_phone: patientPhone.trim(),
-          fecha_nacimiento: fechaNacimiento || null,
-          estatura_cm: estatura ? parseFloat(estatura) : null,
-          peso_kg: peso ? parseFloat(peso) : null,
-          padecimientos: padecimientosSeleccionados,
-          productos_necesarios: productos.trim() || null,
-          observaciones: observaciones.trim() || null,
+          patient_id: paciente.id,
+          patient_name: paciente.name,
+          patient_phone: paciente.phone ?? "",
+          fecha_nacimiento: paciente.birth_date,
+          estatura_cm: estaturaCm ? Number(estaturaCm) : null,
+          peso_kg: pesoKg ? Number(pesoKg) : null,
+          padecimientos: padecimientos
+            .filter((p) => padecimientosSel.has(p.id))
+            .map((p) => ({ id: p.id, nombre: p.nombre })),
+          nutrientes: nutrientes
+            .filter((n) => nutrientesSel.has(n.id))
+            .map((n) => ({ id: n.id, nombre: n.nombre })),
+          productos_necesarios: productosNecesarios || null,
+          observaciones: observaciones || null,
         }),
       });
-      if (!res.ok) { setError("No se pudo guardar la receta"); return; }
-      setGenerada(true);
-    });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data?.message || "No se pudo guardar la receta.");
+        return;
+      }
+      setExito({ id: data.id });
+    } catch {
+      setErrorMsg("Error de conexión. Intenta de nuevo.");
+    } finally {
+      setEnviando(false);
+    }
   }
 
-  function handleWhatsApp() {
-    const phone = patientPhone.replace(/\D/g, "");
-    const waPhone = phone.length === 10 ? `52${phone}` : phone;
-    const msg = encodeURIComponent(buildMensaje());
-    window.open(`https://wa.me/${waPhone}?text=${msg}`, "_blank");
+  if (exito) {
+    return (
+      <div className="rounded-lg border border-green-300 bg-green-50 p-4">
+        <p className="font-medium text-green-800">
+          ✅ Receta guardada. Se generó el plan de 30 días en el panel del paciente.
+        </p>
+        <button
+          className="mt-3 text-sm underline text-green-700"
+          onClick={() => router.refresh()}
+        >
+          Crear otra receta
+        </button>
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-6">
-      {/* Datos del paciente */}
-      <div className="rounded-2xl bg-white border border-gray-200 p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-gray-800">Datos del paciente</h2>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Nombre del paciente</label>
-          <input value={patientName} onChange={e => { setPatientName(e.target.value); setGenerada(false); }}
-            style={{ color: "black" }}
-            className="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none" />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Celular</label>
-          <input type="tel" value={patientPhone} onChange={e => { setPatientPhone(e.target.value); setGenerada(false); }}
-            placeholder="10 dígitos"
-            style={{ color: "black" }}
-            className="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none" />
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Fecha nac.</label>
-            <input type="date" value={fechaNacimiento} onChange={e => { setFechaNacimiento(e.target.value); setGenerada(false); }}
-              style={{ color: "black" }}
-              className="w-full rounded-xl border border-gray-300 px-2 py-2.5 text-xs focus:outline-none" />
+    <form onSubmit={onSubmit} className="space-y-5">
+      <div>
+        <label className="block text-sm font-medium mb-1">Paciente</label>
+        {paciente ? (
+          <div className="flex items-center justify-between rounded-md border p-2">
+            <div>
+              <p className="font-medium">{paciente.name}</p>
+              <p className="text-xs text-gray-500">{paciente.phone}</p>
+            </div>
+            <button
+              type="button"
+              className="text-sm text-blue-600 underline"
+              onClick={() => {
+                setPaciente(null);
+                setBusqueda("");
+              }}
+            >
+              Cambiar
+            </button>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Estatura (cm)</label>
-            <input type="number" min="0" value={estatura} onChange={e => { setEstatura(e.target.value); setGenerada(false); }}
-              style={{ color: "black" }}
-              className="w-full rounded-xl border border-gray-300 px-2 py-2.5 text-xs focus:outline-none" />
+        ) : (
+          <div className="relative">
+            <input
+              className="w-full rounded-md border p-2"
+              placeholder="Busca por nombre o teléfono..."
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+            />
+            {buscando && <p className="text-xs text-gray-400 mt-1">Buscando...</p>}
+            {opciones.length > 0 && (
+              <ul className="absolute z-10 w-full bg-white border rounded-md mt-1 max-h-56 overflow-auto shadow">
+                {opciones.map((op) => (
+                  <li key={op.id}>
+                    <button
+                      type="button"
+                      className="w-full text-left p-2 hover:bg-gray-50"
+                      onClick={() => {
+                        setPaciente(op);
+                        setOpciones([]);
+                      }}
+                    >
+                      <span className="font-medium">{op.name}</span>{" "}
+                      <span className="text-xs text-gray-500">{op.phone}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Peso (kg)</label>
-            <input type="number" min="0" value={peso} onChange={e => { setPeso(e.target.value); setGenerada(false); }}
-              style={{ color: "black" }}
-              className="w-full rounded-xl border border-gray-300 px-2 py-2.5 text-xs focus:outline-none" />
-          </div>
-        </div>
-      </div>
-
-      {/* Padecimientos prioritarios y tendencias */}
-      <div className="rounded-2xl bg-white border border-gray-200 p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-gray-800">Padecimientos prioritarios y tendencias</h2>
-        {padecimientos.length === 0 && (
-          <p className="text-sm text-gray-400">
-            Master aún no da de alta padecimientos en la sección de Recetas.
-          </p>
         )}
-        <div className="space-y-3">
-          {padecimientos.map(p => {
-            const lineas = lineasDe(p.recomendacion);
-            const activo = p.id in seleccion;
-            return (
-              <div key={p.id} className={activo ? "rounded-xl border border-blue-200 bg-blue-50/50 p-3" : "rounded-xl border border-gray-200 p-3"}>
-                <label className="flex items-center gap-2 text-sm font-medium text-gray-800">
-                  <input type="checkbox" checked={activo} onChange={() => togglePadecimiento(p)} className="rounded" />
-                  {p.nombre}
-                </label>
-                {activo && lineas.length > 0 && (
-                  <div className="mt-2 ml-6 space-y-1.5">
-                    <p className="text-[11px] text-gray-400">Marca las recomendaciones que aplican:</p>
-                    {lineas.map(linea => (
-                      <label key={linea} className="flex items-start gap-2 text-xs text-gray-700">
-                        <input type="checkbox"
-                          checked={(seleccion[p.id] ?? []).includes(linea)}
-                          onChange={() => toggleLinea(p.id, linea)}
-                          className="rounded mt-0.5" />
-                        <span>{linea}</span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-sm font-medium mb-1">Estatura (cm)</label>
+          <input
+            type="number"
+            className="w-full rounded-md border p-2"
+            value={estaturaCm}
+            onChange={(e) => setEstaturaCm(e.target.value)}
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-medium mb-1">Peso (kg)</label>
+          <input
+            type="number"
+            className="w-full rounded-md border p-2"
+            value={pesoKg}
+            onChange={(e) => setPesoKg(e.target.value)}
+          />
         </div>
       </div>
 
-      {/* Productos a necesitar */}
-      <div className="rounded-2xl bg-white border border-gray-200 p-5 space-y-2">
-        <h2 className="text-sm font-semibold text-gray-800">Productos a necesitar</h2>
-        <textarea value={productos} onChange={e => { setProductos(e.target.value); setGenerada(false); }} rows={3}
-          placeholder="Ej: Té de cola de caballo, cápsulas de..."
-          style={{ color: "black" }}
-          className="w-full rounded-xl border border-gray-300 px-4 py-3 text-sm focus:outline-none resize-y" />
-      </div>
-
-      {/* Observaciones */}
-      <div className="rounded-2xl bg-white border border-gray-200 p-5 space-y-2">
-        <h2 className="text-sm font-semibold text-gray-800">Observaciones</h2>
-        <p className="text-xs text-gray-400">Si hay algo más que recomendar, escríbelo aquí</p>
-        <textarea value={observaciones} onChange={e => { setObservaciones(e.target.value); setGenerada(false); }} rows={3}
-          style={{ color: "black" }}
-          className="w-full rounded-xl border border-gray-300 px-4 py-3 text-sm focus:outline-none resize-y" />
-      </div>
-
-      {error && <p className="text-sm text-red-600 bg-red-50 rounded-xl px-4 py-3">{error}</p>}
-
-      {!generada && (
-        <button onClick={handleGenerar} disabled={isPending}
-          className="w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white hover:bg-blue-700 transition disabled:opacity-60">
-          {isPending ? "Generando..." : "Generar receta"}
-        </button>
-      )}
-
-      {generada && (
-        <div className="rounded-2xl bg-white border border-gray-200 p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-gray-800">✓ Receta generada</h2>
-          <pre className="text-xs text-gray-700 whitespace-pre-wrap bg-gray-50 rounded-xl p-4">{buildMensaje()}</pre>
-          {whatsappNumber ? (
-            <p className="text-xs text-gray-400">
-              Recuerda tener sesión iniciada en WhatsApp con tu número ({whatsappNumber}) antes de enviar.
-            </p>
-          ) : (
-            <p className="text-xs text-amber-600">
-              No tienes un número de WhatsApp configurado.{" "}
-              <Link href="/terapeuta/perfil" className="underline font-medium">Configúralo en Mi perfil</Link>.
-            </p>
-          )}
-          <button onClick={handleWhatsApp}
-            className="w-full rounded-xl bg-green-500 hover:bg-green-600 transition py-3 text-sm font-semibold text-white">
-            💬 Enviar por WhatsApp
-          </button>
+      <div>
+        <label className="block text-sm font-medium mb-2">Padecimientos</label>
+        <div className="grid grid-cols-2 gap-2">
+          {padecimientos.map((p) => (
+            <label key={p.id} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={padecimientosSel.has(p.id)}
+                onChange={() => toggle(padecimientosSel, p.id, setPadecimientosSel)}
+              />
+              {p.nombre}
+            </label>
+          ))}
         </div>
-      )}
-    </div>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium mb-2">
+          Vitaminas / aminoácidos / coenzimas que le faltan
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          {nutrientes.map((n) => (
+            <label key={n.id} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={nutrientesSel.has(n.id)}
+                onChange={() => toggle(nutrientesSel, n.id, setNutrientesSel)}
+              />
+              {n.nombre}
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium mb-1">
+          Productos adicionales que necesita comprar (opcional)
+        </label>
+        <textarea
+          className="w-full rounded-md border p-2"
+          rows={2}
+          value={productosNecesarios}
+          onChange={(e) => setProductosNecesarios(e.target.value)}
+        />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium mb-1">Observaciones (opcional)</label>
+        <textarea
+          className="w-full rounded-md border p-2"
+          rows={2}
+          value={observaciones}
+          onChange={(e) => setObservaciones(e.target.value)}
+        />
+      </div>
+
+      {errorMsg && <p className="text-sm text-red-600">{errorMsg}</p>}
+
+      <button
+        type="submit"
+        disabled={enviando}
+        className="w-full rounded-md bg-green-600 text-white py-2 font-medium disabled:opacity-60"
+      >
+        {enviando ? "Guardando..." : "Guardar y generar dieta de 30 días"}
+      </button>
+    </form>
   );
 }
