@@ -3,13 +3,15 @@ import { createAdminClient } from "@/lib/supabase/admin";
 const DIAS_PLAN = 30;
 
 const HORAS: Record<string, string> = {
+  jugo: "07:00:00",
   desayuno: "08:00:00",
   comida: "13:30:00",
   snack: "17:30:00",
   cena: "20:00:00",
+  te: "21:30:00",
 };
 
-const TIPOS_COMIDA = ["desayuno", "comida", "snack", "cena"] as const;
+const TIPOS_COMIDA = ["jugo", "desayuno", "comida", "snack", "cena", "te"] as const;
 type TipoComida = (typeof TIPOS_COMIDA)[number];
 
 interface ProductoElegible {
@@ -90,10 +92,12 @@ export async function generarPlanComidas(recetaId: string) {
 
   // 4) Armar bolsas de productos elegibles por tipo de comida
   const bolsas: Record<TipoComida, ProductoElegible[]> = {
+    jugo: [],
     desayuno: [],
     comida: [],
     snack: [],
     cena: [],
+    te: [],
   };
 
   for (const prod of productosList) {

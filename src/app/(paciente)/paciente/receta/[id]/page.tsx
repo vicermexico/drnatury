@@ -26,7 +26,7 @@ export default async function RecetaDetallePage({
     .from("receta_plan_comidas")
     .select(
       `id, fecha, tipo_comida, hora, cantidad_texto,
-       productos_dieta ( marca, nombre_producto, imagen_url )`
+       productos_dieta ( marca, nombre_producto, imagen_url, ingredientes_texto, modo_preparacion )`
     )
     .eq("receta_id", id)
     .order("fecha", { ascending: true })
@@ -57,6 +57,8 @@ export default async function RecetaDetallePage({
             producto_marca: producto?.marca ?? null,
             producto_nombre: producto?.nombre_producto ?? null,
             producto_imagen: producto?.imagen_url ?? null,
+            producto_ingredientes: producto?.ingredientes_texto ?? null,
+            producto_preparacion: producto?.modo_preparacion ?? null,
           };
         })}
       />

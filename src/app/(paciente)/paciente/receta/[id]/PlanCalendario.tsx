@@ -11,13 +11,17 @@ interface Comida {
   producto_marca: string | null;
   producto_nombre: string | null;
   producto_imagen: string | null;
+  producto_ingredientes: string | null;
+  producto_preparacion: string | null;
 }
 
 const ETIQUETAS: Record<string, string> = {
+  jugo: "🥤 Jugo de la mañana",
   desayuno: "🌅 Desayuno",
   comida: "🍽️ Comida",
   snack: "🥨 Snack",
   cena: "🌙 Cena",
+  te: "🍵 Té de la noche",
 };
 
 function formatoDiaCorto(fechaISO: string) {
@@ -117,25 +121,44 @@ export function PlanCalendario({
               {abierta && (
                 <div className="p-3 border-t bg-gray-50">
                   {tieneProducto ? (
-                    <div className="flex gap-3 items-center">
-                      {c.producto_imagen && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={c.producto_imagen}
-                          alt={c.producto_nombre ?? ""}
-                          className="w-16 h-16 object-cover rounded-md border bg-white"
-                        />
-                      )}
+                    c.producto_preparacion ? (
                       <div>
-                        <p className="font-medium text-sm">
-                          {c.producto_marca ? `${c.producto_marca} — ` : ""}
-                          {c.producto_nombre}
+                        <p className="font-medium text-sm mb-1">{c.producto_nombre}</p>
+                        {c.producto_ingredientes && (
+                          <p className="text-sm text-gray-700 mb-2">
+                            <span className="font-medium">Ingredientes: </span>
+                            {c.producto_ingredientes}
+                          </p>
+                        )}
+                        <p className="text-sm text-gray-700">
+                          <span className="font-medium">Preparación: </span>
+                          {c.producto_preparacion}
                         </p>
                         {c.cantidad_texto && (
-                          <p className="text-sm text-gray-600">{c.cantidad_texto}</p>
+                          <p className="text-xs text-gray-400 mt-2">{c.cantidad_texto}</p>
                         )}
                       </div>
-                    </div>
+                    ) : (
+                      <div className="flex gap-3 items-center">
+                        {c.producto_imagen && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={c.producto_imagen}
+                            alt={c.producto_nombre ?? ""}
+                            className="w-16 h-16 object-cover rounded-md border bg-white"
+                          />
+                        )}
+                        <div>
+                          <p className="font-medium text-sm">
+                            {c.producto_marca ? `${c.producto_marca} — ` : ""}
+                            {c.producto_nombre}
+                          </p>
+                          {c.cantidad_texto && (
+                            <p className="text-sm text-gray-600">{c.cantidad_texto}</p>
+                          )}
+                        </div>
+                      </div>
+                    )
                   ) : (
                     <p className="text-sm text-gray-500">
                       Tu terapeuta todavía no asigna un producto para esta comida.
