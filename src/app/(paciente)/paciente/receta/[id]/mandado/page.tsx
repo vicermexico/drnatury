@@ -40,7 +40,7 @@ export default async function MiMandadoPage({ params }: { params: Promise<{ id: 
   const { data: comidasRaw } = await supabase
     .from("receta_plan_comidas")
     .select(
-      `fecha, productos_dieta ( porcion_gramos, ingredientes_texto, alimentos ( grupo ) )`
+      `fecha, productos_dieta ( porcion_gramos, ingredientes_texto, marca, imagen_url, alimentos ( grupo ) )`
     )
     .eq("receta_id", id)
     .order("fecha", { ascending: true });
@@ -65,11 +65,17 @@ export default async function MiMandadoPage({ params }: { params: Promise<{ id: 
         ? producto.alimentos[0]
         : producto.alimentos
       : null;
+    const esPlatillo = alimento?.grupo === "platillo";
     return {
       fecha: c.fecha as string,
       porcion_gramos: producto?.porcion_gramos ?? null,
       ingredientes_texto: producto?.ingredientes_texto ?? null,
-      es_platillo: alimento?.grupo === "platillo",
+      es_platillo: esPlatillo,
+      // Solo tiene sentido usar la marca/foto real del plan cuando la
+      // comida es un alimento individual (no un platillo compuesto de
+      // varios ingredientes con su propia foto generica "Receta casera").
+      producto_marca: !esPlatillo ? producto?.marca ?? null : null,
+      producto_imagen_url: !esPlatillo ? producto?.imagen_url ?? null : null,
     };
   });
 
