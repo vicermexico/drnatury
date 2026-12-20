@@ -43,7 +43,7 @@ export default async function DemoWhatsappPage() {
     // En el celular la altura se fija a lo que realmente se ve en pantalla
     // (100dvh, que sí descuenta la barra del navegador) para que el cuadro
     // de "Escribe tu mensaje..." nunca quede cortado fuera de la vista.
-    <div className="h-[100dvh] overflow-hidden overscroll-none bg-white flex flex-col items-center sm:py-6">
+    <div className="chat-overscroll-lock h-[100dvh] overflow-hidden overscroll-none bg-white flex flex-col items-center sm:py-6">
       <div className="w-full max-w-md h-full flex flex-col">
         <PublicChatDemo
           bot="consultas"
