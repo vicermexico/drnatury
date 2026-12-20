@@ -1,7 +1,9 @@
 import { notFound } from "next/navigation";
+import Link from "next/link";
 import { requireAuth } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PlanCalendario } from "./PlanCalendario";
+import { ShoppingCart } from "lucide-react";
 
 export default async function RecetaDetallePage({
   params,
@@ -14,7 +16,9 @@ export default async function RecetaDetallePage({
 
   const { data: receta } = await supabase
     .from("recetas")
-    .select("id, patient_id, fecha_inicio_dieta, padecimientos, nutrientes, observaciones")
+    .select(
+      "id, patient_id, fecha_inicio_dieta, padecimientos, nutrientes, observaciones, objetivo_peso, nivel_actividad, calorias_objetivo_dia"
+    )
     .eq("id", id)
     .single();
 
@@ -38,14 +42,26 @@ export default async function RecetaDetallePage({
     : [];
 
   return (
-    <div className="p-4 max-w-2xl mx-auto">
-      <h1 className="text-xl font-semibold mb-1">Mi dieta de 30 días</h1>
-      {padecimientosNombres.length > 0 && (
-        <p className="text-sm text-gray-500 mb-4">{padecimientosNombres.join(", ")}</p>
-      )}
-      <PlanCalendario
-        fechaInicio={receta.fecha_inicio_dieta as string}
-        comidas={(comidas ?? []).map((c) => {
+    <div className="min-h-screen bg-slate-50">
+      <div className="p-4 max-w-2xl mx-auto">
+        <div className="flex items-start justify-between mb-1">
+          <h1 className="text-xl font-semibold text-slate-900">Mi dieta de 30 días</h1>
+          <Link
+            href={`/paciente/receta/${receta.id}/mandado`}
+            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 text-white text-xs font-medium px-3 py-1.5 shrink-0 ml-3 hover:bg-emerald-700"
+          >
+            <ShoppingCart className="w-3.5 h-3.5" /> Mi mandado
+          </Link>
+        </div>
+        {padecimientosNombres.length > 0 && (
+          <p className="text-sm text-slate-500 mb-4">{padecimientosNombres.join(", ")}</p>
+        )}
+        <PlanCalendario
+          fechaInicio={receta.fecha_inicio_dieta as string}
+          objetivoPeso={(receta.objetivo_peso as string | null) ?? "mantener"}
+          nivelActividad={(receta.nivel_actividad as string | null) ?? "sedentario"}
+          caloriasObjetivoDia={(receta.calorias_objetivo_dia as number | null) ?? null}
+          comidas={(comidas ?? []).map((c) => {
           const producto = Array.isArray(c.productos_dieta)
             ? c.productos_dieta[0]
             : c.productos_dieta;
@@ -71,7 +87,8 @@ export default async function RecetaDetallePage({
             potasio_mg: producto?.potasio_mg ?? null,
           };
         })}
-      />
+        />
+      </div>
     </div>
   );
 }

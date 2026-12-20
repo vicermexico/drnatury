@@ -13,6 +13,8 @@ interface SeleccionSimple {
 // terapeuta escriba y que todavia no este clasificado en el catalogo.
 const PADECIMIENTO_EN_GENERAL_ID = "d59ccda8-8c60-4276-a18b-28c9aec83bfe";
 
+const NIVELES_ACTIVIDAD_VALIDOS = ["sedentario", "ligero", "moderado", "activo", "muy_activo"];
+
 export async function POST(request: NextRequest) {
   const { error, userId } = await guardRole("TERAPEUTA");
   if (error) return error;
@@ -25,6 +27,7 @@ export async function POST(request: NextRequest) {
     estatura_cm?: number | null;
     peso_kg?: number | null;
     objetivo_peso?: "bajar_peso" | "mantener" | "aumentar_masa";
+    nivel_actividad?: "sedentario" | "ligero" | "moderado" | "activo" | "muy_activo";
     padecimientos?: SeleccionSimple[];
     padecimiento_nuevo_nombre?: string | null;
     nutrientes?: SeleccionSimple[];
@@ -114,6 +117,9 @@ export async function POST(request: NextRequest) {
         body.objetivo_peso === "bajar_peso" || body.objetivo_peso === "aumentar_masa"
           ? body.objetivo_peso
           : "mantener",
+      nivel_actividad: NIVELES_ACTIVIDAD_VALIDOS.includes(body.nivel_actividad ?? "")
+        ? body.nivel_actividad
+        : "sedentario",
       padecimientos: padecimientosFinal,
       nutrientes: body.nutrientes ?? [],
       productos_necesarios: body.productos_necesarios?.trim() || null,

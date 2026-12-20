@@ -15,6 +15,17 @@ const TIPOS_COMIDA = ["jugo", "desayuno", "comida", "snack", "cena", "te"] as co
 type TipoComida = (typeof TIPOS_COMIDA)[number];
 
 type ObjetivoPeso = "bajar_peso" | "mantener" | "aumentar_masa";
+type NivelActividad = "sedentario" | "ligero" | "moderado" | "activo" | "muy_activo";
+
+// Factores de actividad fisica estandar (metodo Harris-Benedict/Mifflin)
+// para pasar de metabolismo basal (BMR) a gasto energetico total (TDEE).
+const FACTOR_ACTIVIDAD: Record<NivelActividad, number> = {
+  sedentario: 1.2, // poco o nada de ejercicio
+  ligero: 1.375, // ejercicio ligero 1-3 dias/semana
+  moderado: 1.55, // ejercicio moderado 3-5 dias/semana
+  activo: 1.725, // ejercicio intenso 6-7 dias/semana
+  muy_activo: 1.9, // ejercicio muy intenso o trabajo fisico
+};
 
 // Que tan grande es cada tiempo de comida dentro del total del dia, para
 // repartir las calorias objetivo del dia entre desayuno/comida/snack/cena
@@ -50,9 +61,10 @@ function calcularCaloriasObjetivoDia(opts: {
   estaturaCm: number | null;
   fechaNacimiento: string | null;
   sexo: string | null;
+  nivelActividad: NivelActividad;
   objetivo: ObjetivoPeso;
 }): number | null {
-  const { pesoKg, estaturaCm, fechaNacimiento, sexo, objetivo } = opts;
+  const { pesoKg, estaturaCm, fechaNacimiento, sexo, nivelActividad, objetivo } = opts;
   if (!pesoKg || !estaturaCm || !fechaNacimiento) return null;
   const edad = calcularEdad(fechaNacimiento);
   if (edad == null) return null;
@@ -62,11 +74,7 @@ function calcularCaloriasObjetivoDia(opts: {
       ? 10 * pesoKg + 6.25 * estaturaCm - 5 * edad + 5
       : 10 * pesoKg + 6.25 * estaturaCm - 5 * edad - 161;
 
-  // Factor de actividad "ligera" por defecto: el formulario todavia no
-  // capta nivel de actividad fisica, asi que usamos un estimado conservador
-  // (ligeramente activo) en vez de asumir sedentarismo total o mucho deporte.
-  const FACTOR_ACTIVIDAD_LIGERA = 1.375;
-  const tdee = bmr * FACTOR_ACTIVIDAD_LIGERA;
+  const tdee = bmr * FACTOR_ACTIVIDAD[nivelActividad];
 
   // Piso minimo de seguridad: no bajar de un rango clinicamente razonable
   // aunque el deficit calculado fuera mayor.
@@ -100,7 +108,7 @@ export async function generarPlanComidas(recetaId: string) {
   const { data: receta, error: recetaErr } = await admin
     .from("recetas")
     .select(
-      "id, fecha_inicio_dieta, padecimientos, nutrientes, objetivo_peso, patient_id, peso_kg, estatura_cm, fecha_nacimiento"
+      "id, fecha_inicio_dieta, padecimientos, nutrientes, objetivo_peso, nivel_actividad, patient_id, peso_kg, estatura_cm, fecha_nacimiento"
     )
     .eq("id", recetaId)
     .single();
@@ -110,6 +118,11 @@ export async function generarPlanComidas(recetaId: string) {
     receta.objetivo_peso === "bajar_peso" || receta.objetivo_peso === "aumentar_masa"
       ? receta.objetivo_peso
       : "mantener";
+
+  const NIVELES_ACTIVIDAD = ["sedentario", "ligero", "moderado", "activo", "muy_activo"] as const;
+  const nivelActividad: NivelActividad = NIVELES_ACTIVIDAD.includes(receta.nivel_actividad)
+    ? receta.nivel_actividad
+    : "sedentario";
 
   // Sexo biologico del paciente (para la formula de Mifflin-St Jeor): vive en
   // el perfil, no en la receta.
@@ -131,8 +144,17 @@ export async function generarPlanComidas(recetaId: string) {
     estaturaCm: (receta.estatura_cm as number | null) ?? null,
     fechaNacimiento: (receta.fecha_nacimiento as string | null) ?? null,
     sexo: sexoPaciente,
+    nivelActividad,
     objetivo: objetivoPeso,
   });
+
+  // Guardamos el numero calculado en la propia receta para que la pantalla
+  // del paciente lo pueda mostrar (objetivo del dia vs. lo que el plan le
+  // da) sin tener que rehacer el calculo ahi.
+  await admin
+    .from("recetas")
+    .update({ calorias_objetivo_dia: caloriasObjetivoDia })
+    .eq("id", recetaId);
 
   const padecimientoIds: string[] = (receta.padecimientos ?? []).map(
     (p: { id: string }) => p.id
