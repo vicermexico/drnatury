@@ -30,12 +30,18 @@ export default async function RecetaDetallePage({
     .from("receta_plan_comidas")
     .select(
       `id, fecha, tipo_comida, hora, cantidad_texto,
-       productos_dieta ( marca, nombre_producto, imagen_url, ingredientes_texto, modo_preparacion,
+       productos_dieta ( marca, nombre_producto, imagen_url, ingredientes_texto, modo_preparacion, porcion_gramos,
          calorias_kcal, proteina_g, carbohidratos_g, grasa_g, fibra_g, azucar_g, sodio_mg, colesterol_mg, potasio_mg )`
     )
     .eq("receta_id", id)
     .order("fecha", { ascending: true })
     .order("hora", { ascending: true });
+
+  const { data: catalogoPiezas } = await supabase
+    .from("productos_compra")
+    .select("palabra_clave, gramos_por_pieza, nombre_pieza")
+    .eq("activo", true)
+    .not("gramos_por_pieza", "is", null);
 
   const padecimientosNombres = Array.isArray(receta.padecimientos)
     ? (receta.padecimientos as { nombre: string }[]).map((p) => p.nombre)
@@ -61,6 +67,7 @@ export default async function RecetaDetallePage({
           objetivoPeso={(receta.objetivo_peso as string | null) ?? "mantener"}
           nivelActividad={(receta.nivel_actividad as string | null) ?? "sedentario"}
           caloriasObjetivoDia={(receta.calorias_objetivo_dia as number | null) ?? null}
+          catalogoPiezas={catalogoPiezas ?? []}
           comidas={(comidas ?? []).map((c) => {
           const producto = Array.isArray(c.productos_dieta)
             ? c.productos_dieta[0]
@@ -76,6 +83,7 @@ export default async function RecetaDetallePage({
             producto_imagen: producto?.imagen_url ?? null,
             producto_ingredientes: producto?.ingredientes_texto ?? null,
             producto_preparacion: producto?.modo_preparacion ?? null,
+            producto_porcion_gramos: producto?.porcion_gramos ?? null,
             calorias_kcal: producto?.calorias_kcal ?? null,
             proteina_g: producto?.proteina_g ?? null,
             carbohidratos_g: producto?.carbohidratos_g ?? null,
