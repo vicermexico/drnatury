@@ -24,6 +24,7 @@ export async function POST(request: NextRequest) {
     fecha_nacimiento?: string | null;
     estatura_cm?: number | null;
     peso_kg?: number | null;
+    objetivo_peso?: "bajar_peso" | "mantener" | "aumentar_masa";
     padecimientos?: SeleccionSimple[];
     padecimiento_nuevo_nombre?: string | null;
     nutrientes?: SeleccionSimple[];
@@ -109,6 +110,10 @@ export async function POST(request: NextRequest) {
       fecha_nacimiento: body.fecha_nacimiento || null,
       estatura_cm: body.estatura_cm ?? null,
       peso_kg: body.peso_kg ?? null,
+      objetivo_peso:
+        body.objetivo_peso === "bajar_peso" || body.objetivo_peso === "aumentar_masa"
+          ? body.objetivo_peso
+          : "mantener",
       padecimientos: padecimientosFinal,
       nutrientes: body.nutrientes ?? [],
       productos_necesarios: body.productos_necesarios?.trim() || null,

@@ -45,6 +45,9 @@ export function RecetaForm({
 
   const [estaturaCm, setEstaturaCm] = useState("");
   const [pesoKg, setPesoKg] = useState("");
+  const [objetivoPeso, setObjetivoPeso] = useState<"bajar_peso" | "mantener" | "aumentar_masa">(
+    "mantener"
+  );
   const [padecimientosSel, setPadecimientosSel] = useState<Set<string>>(new Set());
   const [padecimientoNuevo, setPadecimientoNuevo] = useState("");
   const [nutrientesSel, setNutrientesSel] = useState<Set<string>>(new Set());
@@ -166,6 +169,7 @@ export function RecetaForm({
           fecha_nacimiento: paciente.birth_date,
           estatura_cm: estaturaCm ? Number(estaturaCm) : null,
           peso_kg: pesoKg ? Number(pesoKg) : null,
+          objetivo_peso: objetivoPeso,
           padecimientos: padecimientos
             .filter((p) => padecimientosSel.has(p.id))
             .map((p) => ({ id: p.id, nombre: p.nombre })),
@@ -341,6 +345,35 @@ export function RecetaForm({
             onChange={(e) => setPesoKg(e.target.value)}
           />
         </div>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium mb-2">Objetivo de peso</label>
+        <div className="grid grid-cols-3 gap-2">
+          {(
+            [
+              { valor: "bajar_peso", etiqueta: "⬇️ Bajar de peso" },
+              { valor: "mantener", etiqueta: "➡️ Mantener" },
+              { valor: "aumentar_masa", etiqueta: "⬆️ Aumentar masa" },
+            ] as const
+          ).map((op) => (
+            <button
+              key={op.valor}
+              type="button"
+              onClick={() => setObjetivoPeso(op.valor)}
+              className={`rounded-md border px-2 py-2 text-xs text-center ${
+                objetivoPeso === op.valor
+                  ? "bg-green-600 text-white border-green-600"
+                  : "bg-white"
+              }`}
+            >
+              {op.etiqueta}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-gray-400 mt-1">
+          Ajusta las porciones y calorías de las comidas que se le asignen al paciente.
+        </p>
       </div>
 
       <div>
