@@ -48,6 +48,9 @@ export function RecetaForm({
   const [objetivoPeso, setObjetivoPeso] = useState<"bajar_peso" | "mantener" | "aumentar_masa">(
     "mantener"
   );
+  const [nivelActividad, setNivelActividad] = useState<
+    "sedentario" | "ligero" | "moderado" | "activo" | "muy_activo"
+  >("sedentario");
   const [padecimientosSel, setPadecimientosSel] = useState<Set<string>>(new Set());
   const [padecimientoNuevo, setPadecimientoNuevo] = useState("");
   const [nutrientesSel, setNutrientesSel] = useState<Set<string>>(new Set());
@@ -170,6 +173,7 @@ export function RecetaForm({
           estatura_cm: estaturaCm ? Number(estaturaCm) : null,
           peso_kg: pesoKg ? Number(pesoKg) : null,
           objetivo_peso: objetivoPeso,
+          nivel_actividad: nivelActividad,
           padecimientos: padecimientos
             .filter((p) => padecimientosSel.has(p.id))
             .map((p) => ({ id: p.id, nombre: p.nombre })),
@@ -373,6 +377,29 @@ export function RecetaForm({
         </div>
         <p className="text-xs text-gray-400 mt-1">
           Ajusta las porciones y calorías de las comidas que se le asignen al paciente.
+        </p>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium mb-2">Nivel de actividad física</label>
+        <select
+          className="w-full rounded-md border p-2 text-sm"
+          value={nivelActividad}
+          onChange={(e) =>
+            setNivelActividad(
+              e.target.value as "sedentario" | "ligero" | "moderado" | "activo" | "muy_activo"
+            )
+          }
+        >
+          <option value="sedentario">Sedentario (poco o nada de ejercicio)</option>
+          <option value="ligero">Ligero (ejercicio 1-3 días/semana)</option>
+          <option value="moderado">Moderado (ejercicio 3-5 días/semana)</option>
+          <option value="activo">Activo (ejercicio intenso 6-7 días/semana)</option>
+          <option value="muy_activo">Muy activo (deporte o trabajo físico intenso)</option>
+        </select>
+        <p className="text-xs text-gray-400 mt-1">
+          Se usa para calcular sus calorías diarias necesarias. Si marcas &quot;Sedentario&quot;,
+          su receta le recomendará caminar 20-30 minutos al día.
         </p>
       </div>
 

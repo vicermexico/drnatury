@@ -17,6 +17,7 @@
     "firebase": "^12.14.0",
     "firebase-admin": "^13.10.0",
     "leaflet": "^1.9.4",
+    "lucide-react": "^1.94.0",
     "next": "15.5.19",
     "page-flip": "^2.0.7",
     "react": "19.1.0",
