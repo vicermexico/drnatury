@@ -4,6 +4,7 @@ import { createRouteClient } from "@/lib/supabase/route-handler";
 import { derivePatientPassword, phoneToEmail } from "@/lib/auth/patient-secret";
 import { getRolePath } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { normalizePhoneMX } from "@/lib/phone";
 export async function POST(request: NextRequest) {
   const ip = request.headers.get("x-forwarded-for") ?? "unknown";
   if (!checkRateLimit(`register:${ip}`, 5, 60_000)) {
@@ -13,7 +14,7 @@ export async function POST(request: NextRequest) {
     );
   }
   const body = await request.json().catch(() => ({})) as Record<string, string>;
-  const phone = body.phone?.replace(/\D/g, "");
+  const phone = body.phone ? normalizePhoneMX(body.phone) : undefined;
   const { name, address, age, sex, city, branch_id, email, consultation_reason } = body;
   // Campos obligatorios simplificados: solo telefono, nombre y sucursal.
   // (Direccion, edad, sexo, ciudad y correo ya no se piden, quedan opcionales.)

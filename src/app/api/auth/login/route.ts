@@ -4,6 +4,7 @@ import { createRouteClient } from "@/lib/supabase/route-handler";
 import { derivePatientPassword, phoneToEmail } from "@/lib/auth/patient-secret";
 import { getRedirectPath } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { normalizePhoneMX } from "@/lib/phone";
 import type { Role } from "@/types";
 
 export async function POST(request: NextRequest) {
@@ -18,34 +19,40 @@ export async function POST(request: NextRequest) {
     phone?: string;
     password?: string;
   };
-  const phone = body.phone?.replace(/\D/g, "");
-  if (!phone) {
+  const rawPhone = body.phone?.replace(/\D/g, "");
+  if (!rawPhone) {
     return NextResponse.json(
       { error: "MISSING_PHONE", message: "Telefono requerido" },
       { status: 400 }
     );
   }
   const admin = createAdminClient();
-  // Buscar primero con el numero completo (con lada)
-  let matchedPhone = phone;
+  // Buscar primero con el numero normalizado (10 digitos, sin lada), que es
+  // el formato canonico en el que se guardan los telefonos desde ahora.
+  const phoneNormalizado = normalizePhoneMX(rawPhone);
+  let matchedPhone = phoneNormalizado;
   let { data: profile } = await admin
     .from("profiles")
     .select("id, roles, is_active, deleted_at")
-    .eq("phone", phone)
+    .eq("phone", phoneNormalizado)
     .is("deleted_at", null)
     .maybeSingle();
-  // Si no encontro con lada, intentar los ultimos 10 digitos (compatibilidad con registros anteriores)
-  if (!profile && phone.length > 10) {
-    const phoneShort = phone.slice(-10);
-    const { data: profileShort } = await admin
-      .from("profiles")
-      .select("id, roles, is_active, deleted_at")
-      .eq("phone", phoneShort)
-      .is("deleted_at", null)
-      .maybeSingle();
-    if (profileShort) {
-      profile = profileShort;
-      matchedPhone = phoneShort;
+  // Compatibilidad con registros viejos que pudieran seguir guardados con
+  // lada o en el formato original en el que llego la peticion.
+  if (!profile) {
+    for (const candidato of new Set([rawPhone, rawPhone.slice(-10)])) {
+      if (candidato === phoneNormalizado) continue;
+      const { data: profileAlt } = await admin
+        .from("profiles")
+        .select("id, roles, is_active, deleted_at")
+        .eq("phone", candidato)
+        .is("deleted_at", null)
+        .maybeSingle();
+      if (profileAlt) {
+        profile = profileAlt;
+        matchedPhone = candidato;
+        break;
+      }
     }
   }
   if (!profile) {

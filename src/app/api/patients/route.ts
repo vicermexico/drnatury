@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { guardAnyRole } from "@/lib/auth/api-guard";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { phoneToEmail, derivePatientPassword } from "@/lib/auth/patient-secret";
+import { normalizePhoneMX } from "@/lib/phone";
 
 export async function GET(request: NextRequest) {
   const { error } = await guardAnyRole("MASTER", "ASISTENTE", "TERAPEUTA");
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const cleanPhone = String(phone).replace(/\D/g, "");
+  const cleanPhone = normalizePhoneMX(String(phone));
   const admin = createAdminClient();
 
   // Verificar si ya existe

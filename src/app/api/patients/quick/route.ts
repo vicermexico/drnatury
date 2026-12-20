@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { guardAnyRole } from "@/lib/auth/api-guard";
 import { phoneToEmail, derivePatientPassword } from "@/lib/auth/patient-secret";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { normalizePhoneMX } from "@/lib/phone";
 
 // Registro rápido de paciente: solo nombre + teléfono.
 // Permitido para MASTER, ASISTENTE y TERAPEUTA.
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const normalizedPhone = phone.replace(/\D/g, "");
+  const normalizedPhone = normalizePhoneMX(phone);
   if (normalizedPhone.length < 10) {
     return NextResponse.json(
       { error: "INVALID_PHONE", message: "Ingresa un teléfono válido de 10 dígitos" },

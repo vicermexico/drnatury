@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { guardRole } from "@/lib/auth/api-guard";
 import { phoneToEmail } from "@/lib/auth/patient-secret";
+import { normalizePhoneMX } from "@/lib/phone";
 
 function computeAge(birthDate: string): number {
   const birth = new Date(birthDate);
@@ -77,7 +78,7 @@ export async function PATCH(
 
   // Cambio de teléfono: requiere actualizar auth.users y verificar disponibilidad
   if (typeof updates.phone === "string") {
-    const newPhone = updates.phone.replace(/\D/g, "");
+    const newPhone = normalizePhoneMX(updates.phone);
     if (newPhone.length < 10) {
       return NextResponse.json(
         { error: "INVALID_PHONE", message: "Ingresa un teléfono válido de 10 dígitos" },
