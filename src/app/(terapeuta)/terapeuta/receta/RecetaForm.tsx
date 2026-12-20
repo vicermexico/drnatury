@@ -14,6 +14,172 @@ interface Nutriente {
   tipo: string;
 }
 
+// ---------------------------------------------------------------------
+// Analizador del informe resumido del escáner corporal.
+//
+// La terapeuta puede pegar el texto del "Informe de síntesis" (el que da
+// el programa del escáner) en vez de llenar todo a mano. Aquí sacamos
+// SOLO los datos de referencia (peso, estatura, y qué sistemas salieron
+// fuera de rango) para marcar los padecimientos/nutrientes que ya existen
+// en nuestro catálogo. Nunca copiamos los "Consejos de Experto" del
+// informe -- esos son del programa del escáner, no nuestros.
+//
+// El formato del informe varía de paciente a paciente (a veces trae unos
+// sistemas, a veces otros), así que esto es un apoyo para ir más rápido:
+// la terapeuta siempre revisa y ajusta las casillas antes de guardar.
+// ---------------------------------------------------------------------
+
+function quitarAcentos(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+// Cada entrada: si el texto de la fila (sistema + objeto analizado)
+// contiene alguna de estas palabras clave, se marca el padecimiento
+// correspondiente. "soloSexo" evita marcar cosas que no aplican (ej. no
+// marcar Próstata en una mujer, aunque el informe lo mencione).
+const MAPA_PADECIMIENTOS: { claves: string[]; nombre: string; soloSexo?: "M" | "F" }[] = [
+  { claves: ["nervio cerebral", "sistema nervioso", "memoria"], nombre: "Sistema Nervioso" },
+  { claves: ["ansiedad", "estres"], nombre: "Ansiedad" },
+  { claves: ["mareo", "vertigo"], nombre: "Mareos / Vértigo" },
+  {
+    claves: ["cardiovascular", "cerebrovascular", "perfusion coronaria", "ventricular", "vaso sanguineo"],
+    nombre: "Resistencia vascular",
+  },
+  { claves: ["presion alta", "hipertension"], nombre: "Presión alta" },
+  { claves: ["presion baja", "hipotension"], nombre: "Presión baja" },
+  { claves: ["esofag"], nombre: "Esofagitis" },
+  { claves: ["ulcera"], nombre: "Úlcera gástrica" },
+  { claves: ["diverticul"], nombre: "Diverticulosis" },
+  { claves: ["colitis"], nombre: "Colitis" },
+  { claves: ["intestino", "colon"], nombre: "Intestino inflamado" },
+  { claves: ["estrenimiento"], nombre: "Estreñimiento" },
+  { claves: ["hemorroide"], nombre: "Hemorroides" },
+  {
+    claves: ["gastrointestinal", "peristalsis", "absorcion gastrica", "digestion"],
+    nombre: "Gastritis / Reflujo",
+  },
+  { claves: ["hepatica", "higado", "hepatico"], nombre: "Higado" },
+  { claves: ["vesicula"], nombre: "Vesícula (lodo/piedras)" },
+  { claves: ["acido urico"], nombre: "Ácido úrico" },
+  { claves: ["renal", "rinon"], nombre: "Riñon" },
+  {
+    claves: ["crecimiento oseo", "osteocalcina", "fosfatasa alcalina", "densidad osea", "huesos largos"],
+    nombre: "Osteoporosis / Densidad ósea baja",
+  },
+  { claves: ["cartilago", "articula"], nombre: "Desgaste de cartílago" },
+  { claves: ["artritis", "reumatismo"], nombre: "Artritis / Reumatismo" },
+  { claves: ["glucosa", "insulina"], nombre: "Glucosa" },
+  { claves: ["pancreas"], nombre: "Páncreas / Resistencia a la insulina" },
+  { claves: ["toxina", "pesticida", "metales pesados"], nombre: "Toxinas / Metales pesados" },
+  { claves: ["trigliceridos"], nombre: "Triglicéridos" },
+  { claves: ["colesterol"], nombre: "Colesterol" },
+  { claves: ["piel", "colageno", "melanina", "humectacion cutanea"], nombre: "Piel" },
+  { claves: ["ojo ", "arrugas de colageno", "zeaxantina", "flacidez"], nombre: "Vista / Salud ocular" },
+  { claves: ["tiroide"], nombre: "Tiroides" },
+  { claves: ["pulmon", "respirator"], nombre: "Pulmón / Función respiratoria" },
+  { claves: ["inmunolog"], nombre: "Sistema inmunológico bajo" },
+  { claves: ["alergia"], nombre: "Alergias" },
+  { claves: ["tuberculosis"], nombre: "Tuberculosis" },
+  { claves: ["prostata", "prostatitis"], nombre: "Próstata / Prostatitis", soloSexo: "M" },
+  { claves: ["hormonal masculina", "testosterona"], nombre: "Disfunción hormonal masculina", soloSexo: "M" },
+  {
+    claves: ["hormonal femenina", "ginecolog", "ovario", "menstrual"],
+    nombre: "Salud hormonal femenina",
+    soloSexo: "F",
+  },
+  { claves: ["sistema hormonal"], nombre: "Sistema hormonal" },
+];
+
+// Para vitaminas/aminoácidos/coenzimas/minerales: alias cortos -> nombre
+// exacto del nutriente en nuestro catálogo (nutrientes solo tiene una
+// lista fija y chica, ver tabla `nutrientes`).
+const MAPA_NUTRIENTES: { claves: string[]; nombre: string }[] = [
+  { claves: ["triptofano"], nombre: "Triptófano" },
+  { claves: ["coenzima q10", "q10"], nombre: "Coenzima Q10" },
+  { claves: ["calcio"], nombre: "Calcio" },
+  { claves: ["hierro"], nombre: "Hierro" },
+  { claves: ["magnesio"], nombre: "Magnesio" },
+  { claves: ["zinc"], nombre: "Zinc" },
+  { claves: ["omega"], nombre: "Omega 3" },
+  { claves: ["vitamina b1", "vitamina b2", "vitamina b6", "complejo b"], nombre: "Complejo B" },
+  { claves: ["vitamina b12"], nombre: "Vitamina B12" },
+  { claves: ["vitamina c"], nombre: "Vitamina C" },
+  { claves: ["vitamina d"], nombre: "Vitamina D" },
+];
+
+interface ResultadoAnalisis {
+  estaturaCm: string | null;
+  pesoKg: string | null;
+  padecimientosDetectados: string[]; // nombres
+  nutrientesDetectados: string[]; // nombres
+  lineasFueraDeRango: number;
+}
+
+function analizarInformeEscaner(texto: string): ResultadoAnalisis {
+  const resultado: ResultadoAnalisis = {
+    estaturaCm: null,
+    pesoKg: null,
+    padecimientosDetectados: [],
+    nutrientesDetectados: [],
+    lineasFueraDeRango: 0,
+  };
+
+  // Sexo (para no marcar cosas que no aplican, ej. próstata en mujeres).
+  let sexo: "M" | "F" | null = null;
+  const matchSexo = texto.match(/sexo:\s*(masculino|femenino)/i);
+  if (matchSexo) sexo = matchSexo[1].toLowerCase() === "masculino" ? "M" : "F";
+
+  // Complexión: "150cm, 65kg" (a veces con punto o coma de decimales).
+  const matchComplexion = texto.match(/complexi[oó]n:\s*(\d+)\s*cm,\s*([\d.,]+)\s*kg/i);
+  if (matchComplexion) {
+    resultado.estaturaCm = matchComplexion[1];
+    resultado.pesoKg = matchComplexion[2].replace(",", ".");
+  }
+
+  const padecimientosSet = new Set<string>();
+  const nutrientesSet = new Set<string>();
+
+  const filaRegex = /^(.+?)\s+(\d+[.,]\d+)\s*-\s*(\d+[.,]\d+)\s+(\d+[.,]\d+)\s*$/;
+
+  for (const lineaCruda of texto.split("\n")) {
+    const linea = lineaCruda.trim();
+    if (!linea) continue;
+    const m = linea.match(filaRegex);
+    if (!m) continue;
+
+    const [, etiqueta, minStr, maxStr, valorStr] = m;
+    const min = Number(minStr.replace(",", "."));
+    const max = Number(maxStr.replace(",", "."));
+    const valor = Number(valorStr.replace(",", "."));
+    if (Number.isNaN(min) || Number.isNaN(max) || Number.isNaN(valor)) continue;
+
+    const fueraDeRango = valor < min || valor > max;
+    if (!fueraDeRango) continue;
+    resultado.lineasFueraDeRango += 1;
+
+    const etiquetaNorm = quitarAcentos(etiqueta);
+
+    for (const entrada of MAPA_PADECIMIENTOS) {
+      if (entrada.soloSexo && sexo && entrada.soloSexo !== sexo) continue;
+      if (entrada.claves.some((clave) => etiquetaNorm.includes(clave))) {
+        padecimientosSet.add(entrada.nombre);
+      }
+    }
+    for (const entrada of MAPA_NUTRIENTES) {
+      if (entrada.claves.some((clave) => etiquetaNorm.includes(clave))) {
+        nutrientesSet.add(entrada.nombre);
+      }
+    }
+  }
+
+  resultado.padecimientosDetectados = Array.from(padecimientosSet);
+  resultado.nutrientesDetectados = Array.from(nutrientesSet);
+  return resultado;
+}
+
 interface PacienteOpcion {
   id: string;
   name: string;
@@ -60,6 +226,47 @@ export function RecetaForm({
   const [enviando, setEnviando] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [exito, setExito] = useState<{ id: string } | null>(null);
+
+  const [mostrarPegarInforme, setMostrarPegarInforme] = useState(false);
+  const [textoInforme, setTextoInforme] = useState("");
+  const [resumenAnalisis, setResumenAnalisis] = useState<{
+    padecimientos: string[];
+    nutrientes: string[];
+    sinCoincidencias: number;
+  } | null>(null);
+
+  function onAnalizarInforme() {
+    setResumenAnalisis(null);
+    if (!textoInforme.trim()) return;
+
+    const resultado = analizarInformeEscaner(textoInforme);
+
+    if (resultado.estaturaCm) setEstaturaCm(resultado.estaturaCm);
+    if (resultado.pesoKg) setPesoKg(resultado.pesoKg);
+
+    const nuevosPadecimientos = new Set(padecimientosSel);
+    for (const nombre of resultado.padecimientosDetectados) {
+      const encontrado = padecimientos.find((p) => p.nombre === nombre);
+      if (encontrado) nuevosPadecimientos.add(encontrado.id);
+    }
+    setPadecimientosSel(nuevosPadecimientos);
+
+    const nuevosNutrientes = new Set(nutrientesSel);
+    for (const nombre of resultado.nutrientesDetectados) {
+      const encontrado = nutrientes.find((n) => n.nombre === nombre);
+      if (encontrado) nuevosNutrientes.add(encontrado.id);
+    }
+    setNutrientesSel(nuevosNutrientes);
+
+    setResumenAnalisis({
+      padecimientos: resultado.padecimientosDetectados,
+      nutrientes: resultado.nutrientesDetectados,
+      sinCoincidencias:
+        resultado.lineasFueraDeRango -
+        resultado.padecimientosDetectados.length -
+        resultado.nutrientesDetectados.length,
+    });
+  }
 
   useEffect(() => {
     if (paciente) {
@@ -324,6 +531,71 @@ export function RecetaForm({
                     Cancelar
                   </button>
                 </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-md border border-dashed p-3 bg-slate-50">
+        <button
+          type="button"
+          className="text-sm font-medium text-blue-700 underline"
+          onClick={() => setMostrarPegarInforme((v) => !v)}
+        >
+          {mostrarPegarInforme
+            ? "Ocultar: pegar informe del escáner"
+            : "📋 ¿Tienes el informe del escáner? Pégalo aquí en vez de llenar todo a mano"}
+        </button>
+
+        {mostrarPegarInforme && (
+          <div className="mt-3 space-y-2">
+            <p className="text-xs text-gray-500">
+              Copia y pega el &quot;Informe de síntesis&quot; completo tal cual lo da el programa
+              del escáner. El sistema va a sacar solo el peso, la estatura y los padecimientos que
+              ya tenemos en el catálogo (no copia las recomendaciones del escáner, esas no son las
+              nuestras). Siempre revisa las casillas que se marcan abajo antes de guardar.
+            </p>
+            <textarea
+              className="w-full rounded-md border p-2 text-xs font-mono"
+              rows={8}
+              placeholder="Pega aquí el informe de síntesis completo..."
+              value={textoInforme}
+              onChange={(e) => setTextoInforme(e.target.value)}
+            />
+            <button
+              type="button"
+              onClick={onAnalizarInforme}
+              disabled={!textoInforme.trim()}
+              className="rounded-md bg-blue-600 text-white text-sm px-3 py-1.5 disabled:opacity-50"
+            >
+              Analizar y llenar formulario
+            </button>
+
+            {resumenAnalisis && (
+              <div className="mt-2 rounded-md border border-blue-200 bg-blue-50 p-2 text-xs">
+                <p className="font-medium text-blue-800">
+                  Listo. Revisa y ajusta lo que marqué abajo:
+                </p>
+                {resumenAnalisis.padecimientos.length > 0 && (
+                  <p className="mt-1">
+                    <span className="font-medium">Padecimientos marcados:</span>{" "}
+                    {resumenAnalisis.padecimientos.join(", ")}
+                  </p>
+                )}
+                {resumenAnalisis.nutrientes.length > 0 && (
+                  <p className="mt-1">
+                    <span className="font-medium">Nutrientes marcados:</span>{" "}
+                    {resumenAnalisis.nutrientes.join(", ")}
+                  </p>
+                )}
+                {resumenAnalisis.padecimientos.length === 0 &&
+                  resumenAnalisis.nutrientes.length === 0 && (
+                    <p className="mt-1 text-amber-700">
+                      No encontré coincidencias claras con nuestro catálogo. Marca los
+                      padecimientos manualmente abajo.
+                    </p>
+                  )}
               </div>
             )}
           </div>
