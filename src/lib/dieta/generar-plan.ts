@@ -16,6 +16,67 @@ type TipoComida = (typeof TIPOS_COMIDA)[number];
 
 type ObjetivoPeso = "bajar_peso" | "mantener" | "aumentar_masa";
 
+// Que tan grande es cada tiempo de comida dentro del total del dia, para
+// repartir las calorias objetivo del dia entre desayuno/comida/snack/cena
+// (jugo y te no tienen dato de calorias en el catalogo, asi que no entran
+// en el reparto).
+const PESO_CALORICO_TIPO: Partial<Record<TipoComida, number>> = {
+  desayuno: 0.25,
+  comida: 0.35,
+  snack: 0.15,
+  cena: 0.25,
+};
+
+function calcularEdad(fechaNacimientoISO: string): number | null {
+  const nacimiento = new Date(fechaNacimientoISO);
+  if (Number.isNaN(nacimiento.getTime())) return null;
+  const hoy = new Date();
+  let edad = hoy.getFullYear() - nacimiento.getFullYear();
+  const diffMes = hoy.getMonth() - nacimiento.getMonth();
+  if (diffMes < 0 || (diffMes === 0 && hoy.getDate() < nacimiento.getDate())) edad--;
+  return edad > 0 && edad < 120 ? edad : null;
+}
+
+/**
+ * Calcula las calorias diarias objetivo con la formula de Mifflin-St Jeor
+ * (estandar en nutricion clinica para estimar gasto energetico), ajustadas
+ * por el objetivo de peso del paciente. Devuelve null si falta algun dato
+ * (peso, estatura o fecha de nacimiento) -- en ese caso el generador usa el
+ * respaldo mas simple de "mas ligero / mas calorico" por mediana, sin
+ * inventar un numero de calorias sin base real.
+ */
+function calcularCaloriasObjetivoDia(opts: {
+  pesoKg: number | null;
+  estaturaCm: number | null;
+  fechaNacimiento: string | null;
+  sexo: string | null;
+  objetivo: ObjetivoPeso;
+}): number | null {
+  const { pesoKg, estaturaCm, fechaNacimiento, sexo, objetivo } = opts;
+  if (!pesoKg || !estaturaCm || !fechaNacimiento) return null;
+  const edad = calcularEdad(fechaNacimiento);
+  if (edad == null) return null;
+
+  const bmr =
+    sexo === "M"
+      ? 10 * pesoKg + 6.25 * estaturaCm - 5 * edad + 5
+      : 10 * pesoKg + 6.25 * estaturaCm - 5 * edad - 161;
+
+  // Factor de actividad "ligera" por defecto: el formulario todavia no
+  // capta nivel de actividad fisica, asi que usamos un estimado conservador
+  // (ligeramente activo) en vez de asumir sedentarismo total o mucho deporte.
+  const FACTOR_ACTIVIDAD_LIGERA = 1.375;
+  const tdee = bmr * FACTOR_ACTIVIDAD_LIGERA;
+
+  // Piso minimo de seguridad: no bajar de un rango clinicamente razonable
+  // aunque el deficit calculado fuera mayor.
+  const pisoMinimo = sexo === "M" ? 1500 : 1200;
+
+  if (objetivo === "bajar_peso") return Math.max(pisoMinimo, tdee - 500);
+  if (objetivo === "aumentar_masa") return tdee + 400;
+  return tdee;
+}
+
 interface ProductoElegible {
   id: string;
   porcion_cantidad: string | null;
@@ -38,7 +99,9 @@ export async function generarPlanComidas(recetaId: string) {
 
   const { data: receta, error: recetaErr } = await admin
     .from("recetas")
-    .select("id, fecha_inicio_dieta, padecimientos, nutrientes, objetivo_peso")
+    .select(
+      "id, fecha_inicio_dieta, padecimientos, nutrientes, objetivo_peso, patient_id, peso_kg, estatura_cm, fecha_nacimiento"
+    )
     .eq("id", recetaId)
     .single();
   if (recetaErr || !receta) throw new Error("Receta no encontrada");
@@ -47,6 +110,29 @@ export async function generarPlanComidas(recetaId: string) {
     receta.objetivo_peso === "bajar_peso" || receta.objetivo_peso === "aumentar_masa"
       ? receta.objetivo_peso
       : "mantener";
+
+  // Sexo biologico del paciente (para la formula de Mifflin-St Jeor): vive en
+  // el perfil, no en la receta.
+  let sexoPaciente: string | null = null;
+  if (receta.patient_id) {
+    const { data: perfil } = await admin
+      .from("profiles")
+      .select("sex, birth_date")
+      .eq("id", receta.patient_id)
+      .maybeSingle();
+    sexoPaciente = perfil?.sex ?? null;
+    if (!receta.fecha_nacimiento && perfil?.birth_date) {
+      receta.fecha_nacimiento = perfil.birth_date;
+    }
+  }
+
+  const caloriasObjetivoDia = calcularCaloriasObjetivoDia({
+    pesoKg: (receta.peso_kg as number | null) ?? null,
+    estaturaCm: (receta.estatura_cm as number | null) ?? null,
+    fechaNacimiento: (receta.fecha_nacimiento as string | null) ?? null,
+    sexo: sexoPaciente,
+    objetivo: objetivoPeso,
+  });
 
   const padecimientoIds: string[] = (receta.padecimientos ?? []).map(
     (p: { id: string }) => p.id
@@ -134,33 +220,59 @@ export async function generarPlanComidas(recetaId: string) {
     }
   }
 
-  // Si el paciente necesita bajar de peso o aumentar masa, sesgamos cada
-  // bolsa hacia los platillos mas ligeros o mas caloricos de ese tipo de
-  // comida (usando la mediana de calorias de los platillos de ese tipo como
-  // corte). Esto FILTRA la bolsa -- no solo la reordena -- porque la
-  // rotacion por modulo visita tarde o temprano todo lo que quede en la
-  // bolsa, asi que para que el objetivo realmente cambie el perfil calorico
-  // del plan hay que quitar las opciones que no encajan. Los ingredientes
-  // sueltos de respaldo (no son "platillo") nunca se filtran por calorias,
-  // y si el filtro dejara la bolsa sin ningun platillo, se usa la bolsa
-  // completa sin filtrar para no dejar esa comida vacia.
+  // Ajuste calorico por objetivo de peso. Esto FILTRA cada bolsa -- no solo
+  // la reordena -- porque la rotacion por modulo visita tarde o temprano
+  // todo lo que quede en la bolsa, asi que para que el objetivo realmente
+  // cambie el perfil calorico del plan hay que quitar las opciones que no
+  // encajan. Los ingredientes sueltos de respaldo (no son "platillo") nunca
+  // se filtran por calorias, y si el filtro dejara la bolsa sin ningun
+  // platillo, se usa la bolsa completa sin filtrar para no dejar esa comida
+  // vacia.
   if (objetivoPeso !== "mantener") {
     for (const tipo of TIPOS_COMIDA) {
-      const caloriasPlatillos = bolsas[tipo]
-        .filter((p) => p.esPlatillo && p.calorias != null)
-        .map((p) => p.calorias as number)
-        .sort((a, b) => a - b);
+      const pesoTipo = PESO_CALORICO_TIPO[tipo];
+      const objetivoTipoKcal =
+        caloriasObjetivoDia != null && pesoTipo ? caloriasObjetivoDia * pesoTipo : null;
 
-      if (caloriasPlatillos.length === 0) continue;
+      let filtrada: ProductoElegible[];
 
-      const mediana = caloriasPlatillos[Math.floor(caloriasPlatillos.length / 2)];
+      if (objetivoTipoKcal != null) {
+        // Tenemos peso, estatura, edad y sexo del paciente: calculamos un
+        // numero real de calorias objetivo para este tiempo de comida y nos
+        // quedamos con los platillos mas cercanos a ese numero (dentro de un
+        // +/-40% de tolerancia, para no exigir una precision irreal).
+        const conDistancia = bolsas[tipo]
+          .filter((p) => p.esPlatillo && p.calorias != null)
+          .map((p) => ({
+            p,
+            distancia: Math.abs((p.calorias as number) - objetivoTipoKcal),
+          }))
+          .sort((a, b) => a.distancia - b.distancia);
 
-      const filtrada = bolsas[tipo].filter((p) => {
-        if (!p.esPlatillo || p.calorias == null) return true;
-        return objetivoPeso === "bajar_peso"
-          ? p.calorias <= mediana
-          : p.calorias >= mediana;
-      });
+        const tolerancia = objetivoTipoKcal * 0.4;
+        const dentroDeTolerancia = conDistancia.filter((x) => x.distancia <= tolerancia);
+        const elegidos = (dentroDeTolerancia.length > 0 ? dentroDeTolerancia : conDistancia).map(
+          (x) => x.p
+        );
+        const sueltos = bolsas[tipo].filter((p) => !p.esPlatillo);
+        filtrada = [...elegidos, ...sueltos];
+      } else {
+        // Respaldo sin datos suficientes del paciente: nos quedamos con la
+        // mitad mas ligera o mas calorica de ese tipo, segun el objetivo,
+        // usando la mediana como corte (sin inventar un numero de calorias).
+        const caloriasPlatillos = bolsas[tipo]
+          .filter((p) => p.esPlatillo && p.calorias != null)
+          .map((p) => p.calorias as number)
+          .sort((a, b) => a - b);
+
+        if (caloriasPlatillos.length === 0) continue;
+        const mediana = caloriasPlatillos[Math.floor(caloriasPlatillos.length / 2)];
+
+        filtrada = bolsas[tipo].filter((p) => {
+          if (!p.esPlatillo || p.calorias == null) return true;
+          return objetivoPeso === "bajar_peso" ? p.calorias <= mediana : p.calorias >= mediana;
+        });
+      }
 
       const quedanPlatillos = filtrada.some((p) => p.esPlatillo);
       if (quedanPlatillos) bolsas[tipo] = filtrada;
