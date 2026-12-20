@@ -2,6 +2,20 @@ import Link from "next/link";
 import { requireAuth } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
+const DURACION_PLAN_DIAS = 30;
+
+function formatoRangoPlan(fechaInicioISO: string) {
+  const [y, m, d] = fechaInicioISO.split("-").map(Number);
+  const inicio = new Date(y, m - 1, d);
+  const fin = new Date(y, m - 1, d + (DURACION_PLAN_DIAS - 1));
+
+  const opciones: Intl.DateTimeFormatOptions = { day: "numeric", month: "long" };
+  const inicioTexto = inicio.toLocaleDateString("es-MX", opciones);
+  const finTexto = fin.toLocaleDateString("es-MX", { ...opciones, year: "numeric" });
+
+  return `Ver tu plan de ${DURACION_PLAN_DIAS} días del ${inicioTexto} al ${finTexto}`;
+}
+
 export default async function PacienteRecetasPage() {
   const user = await requireAuth();
   const supabase = await createClient();
@@ -27,25 +41,28 @@ export default async function PacienteRecetasPage() {
           const padecimientosNombres = Array.isArray(r.padecimientos)
             ? r.padecimientos.map((p: { nombre: string }) => p.nombre).join(", ")
             : "";
-          const fecha = new Date(r.created_at as string).toLocaleDateString("es-MX", {
-            day: "2-digit",
-            month: "long",
-            year: "numeric",
-          });
+          const rangoTexto = r.fecha_inicio_dieta
+            ? formatoRangoPlan(r.fecha_inicio_dieta as string)
+            : null;
           return (
             <Link
               key={r.id}
               href={`/paciente/receta/${r.id}`}
-              className="block rounded-lg border p-3 hover:bg-gray-50"
+              className="block rounded-xl border border-green-200 bg-gradient-to-br from-green-50 to-green-100 p-4 shadow-sm hover:shadow-md transition-shadow"
             >
-              <div className="flex items-center justify-between">
-                <p className="font-medium">
-                  {idx === 0 ? "📋 Dieta actual" : "📋 Dieta anterior"}
-                </p>
-                <span className="text-xs text-gray-400">{fecha}</span>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-green-900">
+                    {idx === 0 ? "🌿 Dieta actual" : "📋 Dieta anterior"}
+                  </p>
+                  {rangoTexto && (
+                    <p className="text-sm text-green-700 mt-1">{rangoTexto}</p>
+                  )}
+                </div>
+                <span className="text-green-500 text-lg">›</span>
               </div>
               {padecimientosNombres && (
-                <p className="text-sm text-gray-600 mt-1">{padecimientosNombres}</p>
+                <p className="text-xs text-green-600 mt-2">{padecimientosNombres}</p>
               )}
             </Link>
           );
