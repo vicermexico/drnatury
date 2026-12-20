@@ -14,11 +14,14 @@ const HORAS: Record<string, string> = {
 const TIPOS_COMIDA = ["jugo", "desayuno", "comida", "snack", "cena", "te"] as const;
 type TipoComida = (typeof TIPOS_COMIDA)[number];
 
+type ObjetivoPeso = "bajar_peso" | "mantener" | "aumentar_masa";
+
 interface ProductoElegible {
   id: string;
   porcion_cantidad: string | null;
   prioridad: boolean; // true si aporta algun nutriente que al paciente le falta
   esPlatillo: boolean; // true si es una receta completa (alimentos.grupo = 'platillo')
+  calorias: number | null;
 }
 
 /**
@@ -35,10 +38,15 @@ export async function generarPlanComidas(recetaId: string) {
 
   const { data: receta, error: recetaErr } = await admin
     .from("recetas")
-    .select("id, fecha_inicio_dieta, padecimientos, nutrientes")
+    .select("id, fecha_inicio_dieta, padecimientos, nutrientes, objetivo_peso")
     .eq("id", recetaId)
     .single();
   if (recetaErr || !receta) throw new Error("Receta no encontrada");
+
+  const objetivoPeso: ObjetivoPeso =
+    receta.objetivo_peso === "bajar_peso" || receta.objetivo_peso === "aumentar_masa"
+      ? receta.objetivo_peso
+      : "mantener";
 
   const padecimientoIds: string[] = (receta.padecimientos ?? []).map(
     (p: { id: string }) => p.id
@@ -50,7 +58,7 @@ export async function generarPlanComidas(recetaId: string) {
   // 1) Catalogo de productos activos + su alimento (para saber tipos_comida y grupo)
   const { data: productos } = await admin
     .from("productos_dieta")
-    .select("id, porcion_cantidad, alimento_id, alimentos(tipos_comida, grupo)")
+    .select("id, porcion_cantidad, alimento_id, calorias_kcal, alimentos(tipos_comida, grupo)")
     .eq("activo", true);
 
   const productosList = productos ?? [];
@@ -120,8 +128,42 @@ export async function generarPlanComidas(recetaId: string) {
           porcion_cantidad: prod.porcion_cantidad,
           prioridad: productosPrioritarios.has(prod.id),
           esPlatillo,
+          calorias: prod.calorias_kcal,
         });
       }
+    }
+  }
+
+  // Si el paciente necesita bajar de peso o aumentar masa, sesgamos cada
+  // bolsa hacia los platillos mas ligeros o mas caloricos de ese tipo de
+  // comida (usando la mediana de calorias de los platillos de ese tipo como
+  // corte). Esto FILTRA la bolsa -- no solo la reordena -- porque la
+  // rotacion por modulo visita tarde o temprano todo lo que quede en la
+  // bolsa, asi que para que el objetivo realmente cambie el perfil calorico
+  // del plan hay que quitar las opciones que no encajan. Los ingredientes
+  // sueltos de respaldo (no son "platillo") nunca se filtran por calorias,
+  // y si el filtro dejara la bolsa sin ningun platillo, se usa la bolsa
+  // completa sin filtrar para no dejar esa comida vacia.
+  if (objetivoPeso !== "mantener") {
+    for (const tipo of TIPOS_COMIDA) {
+      const caloriasPlatillos = bolsas[tipo]
+        .filter((p) => p.esPlatillo && p.calorias != null)
+        .map((p) => p.calorias as number)
+        .sort((a, b) => a - b);
+
+      if (caloriasPlatillos.length === 0) continue;
+
+      const mediana = caloriasPlatillos[Math.floor(caloriasPlatillos.length / 2)];
+
+      const filtrada = bolsas[tipo].filter((p) => {
+        if (!p.esPlatillo || p.calorias == null) return true;
+        return objetivoPeso === "bajar_peso"
+          ? p.calorias <= mediana
+          : p.calorias >= mediana;
+      });
+
+      const quedanPlatillos = filtrada.some((p) => p.esPlatillo);
+      if (quedanPlatillos) bolsas[tipo] = filtrada;
     }
   }
 
