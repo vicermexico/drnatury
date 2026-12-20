@@ -126,6 +126,7 @@ export function PlanCalendario({
   objetivoPeso,
   nivelActividad,
   caloriasObjetivoDia,
+  pesoKg,
   catalogoPiezas = [],
 }: {
   fechaInicio: string;
@@ -133,6 +134,7 @@ export function PlanCalendario({
   objetivoPeso?: string | null;
   nivelActividad?: string | null;
   caloriasObjetivoDia?: number | null;
+  pesoKg?: number | null;
   catalogoPiezas?: CatalogoPieza[];
 }) {
   const dias = useMemo(() => {
@@ -190,6 +192,7 @@ export function PlanCalendario({
     <div>
       <p className="text-xs text-slate-400 mb-3">
         Dieta vigente desde el {formatoDiaCorto(fechaInicio)} · 30 días
+        {pesoKg != null && <> · Peso: {pesoKg} kg</>}
         {objetivoPeso && objetivoPeso !== "mantener" && (
           <> · Objetivo: {OBJETIVO_ETIQUETAS[objetivoPeso] ?? objetivoPeso}</>
         )}
