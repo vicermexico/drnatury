@@ -17,7 +17,7 @@ export default async function RecetaDetallePage({
   const { data: receta } = await supabase
     .from("recetas")
     .select(
-      "id, patient_id, fecha_inicio_dieta, padecimientos, nutrientes, observaciones, objetivo_peso, nivel_actividad, calorias_objetivo_dia"
+      "id, patient_id, fecha_inicio_dieta, padecimientos, nutrientes, observaciones, objetivo_peso, nivel_actividad, calorias_objetivo_dia, peso_kg"
     )
     .eq("id", id)
     .single();
@@ -67,6 +67,7 @@ export default async function RecetaDetallePage({
           objetivoPeso={(receta.objetivo_peso as string | null) ?? "mantener"}
           nivelActividad={(receta.nivel_actividad as string | null) ?? "sedentario"}
           caloriasObjetivoDia={(receta.calorias_objetivo_dia as number | null) ?? null}
+          pesoKg={(receta.peso_kg as number | null) ?? null}
           catalogoPiezas={catalogoPiezas ?? []}
           comidas={(comidas ?? []).map((c) => {
           const producto = Array.isArray(c.productos_dieta)

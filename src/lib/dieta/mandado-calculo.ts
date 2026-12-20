@@ -55,6 +55,13 @@ export interface ComidaParaMandado {
   porcion_gramos: number | null;
   ingredientes_texto: string | null;
   es_platillo: boolean;
+  // Marca e imagen del producto que realmente se le asigno a esta comida en
+  // el plan (ya elegido considerando los padecimientos del paciente, ver
+  // generar-plan.ts). Solo viene poblado quando la comida es un alimento
+  // individual (no un platillo compuesto), que es el caso en el que
+  // corresponde 1 a 1 con un ingrediente del catalogo de mandado.
+  producto_marca?: string | null;
+  producto_imagen_url?: string | null;
 }
 
 export interface ProductoMandadoCalculado extends ProductoCompraCatalogo {
@@ -159,6 +166,10 @@ export function calcularMandado(
 ): MandadoCalculado {
   const totalesGramos = new Map<string, number>();
   const algunaAproximada = new Map<string, boolean>();
+  // Marca/foto real que trae el plan de este paciente para cada ingrediente
+  // (ya elegida considerando sus padecimientos), para mostrar esa en vez de
+  // la generica del catalogo cuando este disponible.
+  const marcaRealPorPalabraClave = new Map<string, { marca: string; imagen: string | null }>();
 
   for (const comida of comidas) {
     if (!comida.ingredientes_texto) continue;
@@ -170,6 +181,12 @@ export function calcularMandado(
       for (const p of resultado.productos) {
         totalesGramos.set(p.palabra_clave, (totalesGramos.get(p.palabra_clave) ?? 0) + porItem);
         if (!resultado.exacto) algunaAproximada.set(p.palabra_clave, true);
+        if (!comida.es_platillo && comida.producto_marca && !marcaRealPorPalabraClave.has(p.palabra_clave)) {
+          marcaRealPorPalabraClave.set(p.palabra_clave, {
+            marca: comida.producto_marca,
+            imagen: comida.producto_imagen_url ?? null,
+          });
+        }
       }
     }
   }
@@ -203,8 +220,12 @@ export function calcularMandado(
       cantidadDisplay = `≈ ${Math.round(totalGramos)} g`;
     }
 
+    const marcaReal = marcaRealPorPalabraClave.get(p.palabra_clave);
+
     productos.push({
       ...p,
+      marca_sugerida: marcaReal?.marca ?? p.marca_sugerida,
+      imagen_url: marcaReal?.imagen ?? p.imagen_url,
       totalGramos,
       cantidadDisplay,
       costoTotal,
