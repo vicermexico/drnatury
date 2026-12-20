@@ -36,66 +36,283 @@ function quitarAcentos(texto: string): string {
     .toLowerCase();
 }
 
+// ---------------------------------------------------------------------
+// Este mapeo se construyó revisando a fondo el propio programa del
+// escáner (Sistema Cuántico Bio-Eléctrico): tiene 49 categorías posibles
+// ("Sistemas") con 324 mediciones distintas en total (Cardiovascular,
+// Función Hepática/Renal/Pancreática/Pulmonar, Nervio Cerebral,
+// Oligoelementos, Vitaminas, Aminoácidos, Próstata, Ginecología, Piel,
+// Tiroides, Metales Pesados, Alergias, etc.). Cada paciente solo muestra
+// las que salieron fuera de rango, así que varía mucho de uno a otro --
+// por eso las claves de abajo cubren TODO el catálogo del programa, no
+// solo lo que trae un informe en particular.
+//
+// Quedaron fuera (a propósito) categorías del escáner que no tienen un
+// padecimiento o nutriente equivalente en nuestro catálogo, o que no son
+// clínicamente accionables para una dieta (ej. "Meridianos de
+// Acupuntura", "Nivel de Conciencia Humana", "Inteligencia Adolescente",
+// "TDAH", "Esperma y Semen", "Senos", "Lecitina"). Si alguna de esas le
+// sale marcada a un paciente, la terapeuta la agrega a mano en el campo
+// de "otro padecimiento".
+// ---------------------------------------------------------------------
+
 // Cada entrada: si el texto de la fila (sistema + objeto analizado)
 // contiene alguna de estas palabras clave, se marca el padecimiento
 // correspondiente. "soloSexo" evita marcar cosas que no aplican (ej. no
 // marcar Próstata en una mujer, aunque el informe lo mencione).
 const MAPA_PADECIMIENTOS: { claves: string[]; nombre: string; soloSexo?: "M" | "F" }[] = [
-  { claves: ["nervio cerebral", "sistema nervioso", "memoria"], nombre: "Sistema Nervioso" },
-  { claves: ["ansiedad", "estres"], nombre: "Ansiedad" },
-  { claves: ["mareo", "vertigo"], nombre: "Mareos / Vértigo" },
+  // R08 Nervio Cerebral
   {
-    claves: ["cardiovascular", "cerebrovascular", "perfusion coronaria", "ventricular", "vaso sanguineo"],
+    claves: ["nervio cerebral", "sistema nervioso", "memoria", "nervio craneal", "arterioesclerosis cerebral"],
+    nombre: "Sistema Nervioso",
+  },
+  { claves: ["indice de emocion", "ansiedad", "estres"], nombre: "Ansiedad" },
+  { claves: ["mareo", "vertigo"], nombre: "Mareos / Vértigo" },
+  // R01 Cardiovasculares y Cerebrovasculares / R51 Pulso Cerebro y Corazon
+  {
+    claves: [
+      "cardiovascular",
+      "cerebrovascular",
+      "perfusion coronaria",
+      "ventricular",
+      "vaso sanguineo",
+      "miocardial",
+      "volumen de latido",
+      "pulso cerebro y corazon",
+      "resistencia periferica",
+      "saturacion de oxigeno en la sangre",
+    ],
     nombre: "Resistencia vascular",
   },
   { claves: ["presion alta", "hipertension"], nombre: "Presión alta" },
   { claves: ["presion baja", "hipotension"], nombre: "Presión baja" },
+  // Digestivo alto
   { claves: ["esofag"], nombre: "Esofagitis" },
   { claves: ["ulcera"], nombre: "Úlcera gástrica" },
   { claves: ["diverticul"], nombre: "Diverticulosis" },
   { claves: ["colitis"], nombre: "Colitis" },
-  { claves: ["intestino", "colon"], nombre: "Intestino inflamado" },
-  { claves: ["estrenimiento"], nombre: "Estreñimiento" },
+  // R32 Función del Intestino Grueso
+  { claves: ["intestino grueso", "colon", "intestinal bacteriano", "intraluminal"], nombre: "Intestino inflamado" },
+  { claves: ["intestino", "estrenimiento"], nombre: "Estreñimiento" },
   { claves: ["hemorroide"], nombre: "Hemorroides" },
+  // R02 Función Gastrointestinal
   {
-    claves: ["gastrointestinal", "peristalsis", "absorcion gastrica", "digestion"],
+    claves: [
+      "gastrointestinal",
+      "pepsina",
+      "peristalsis gastrica",
+      "absorcion gastrica",
+      "peristalsis del intestino delgado",
+      "absorcion del intestino delgado",
+      "digestion",
+    ],
     nombre: "Gastritis / Reflujo",
   },
-  { claves: ["hepatica", "higado", "hepatico"], nombre: "Higado" },
-  { claves: ["vesicula"], nombre: "Vesícula (lodo/piedras)" },
-  { claves: ["acido urico"], nombre: "Ácido úrico" },
-  { claves: ["renal", "rinon"], nombre: "Riñon" },
+  // R03 Función Hepática
   {
-    claves: ["crecimiento oseo", "osteocalcina", "fosfatasa alcalina", "densidad osea", "huesos largos"],
+    claves: [
+      "hepatica",
+      "higado",
+      "hepatico",
+      "metabolismo de las proteinas",
+      "funcion de produccion de energia",
+      "funcion de desintoxicacion",
+      "funcion de secrecion de bilis",
+      "grasa en el higado",
+    ],
+    nombre: "Higado",
+  },
+  // R04 Función de la Vesícula Biliar
+  {
+    claves: ["vesicula", "seroglobulina", "bilirrubina", "fosfatasa alcalina (alp)", "acidos biliares"],
+    nombre: "Vesícula (lodo/piedras)",
+  },
+  // R06 Función Renal
+  { claves: ["acido urico"], nombre: "Ácido úrico" },
+  {
+    claves: ["renal", "rinon", "urobilinogeno", "nitrogeno ureico", "proteinuria"],
+    nombre: "Riñon",
+  },
+  // R10 Densidad Mineral Ósea / R25 Índice de crecimiento óseo / R09 Padecimientos Óseos
+  {
+    claves: [
+      "crecimiento oseo",
+      "osteocalcina",
+      "fosfatasa alcalina osea",
+      "densidad osea",
+      "densidad mineral osea",
+      "huesos largos",
+      "cartilagos en huesos cortos",
+      "linea epifisaria",
+      "osteoclasto",
+      "perdida de calcio",
+      "hiperplasia osea",
+      "osteoporosis",
+      "padecimientos oseos",
+    ],
     nombre: "Osteoporosis / Densidad ósea baja",
   },
-  { claves: ["cartilago", "articula"], nombre: "Desgaste de cartílago" },
-  { claves: ["artritis", "reumatismo"], nombre: "Artritis / Reumatismo" },
-  { claves: ["glucosa", "insulina"], nombre: "Glucosa" },
-  { claves: ["pancreas"], nombre: "Páncreas / Resistencia a la insulina" },
-  { claves: ["toxina", "pesticida", "metales pesados"], nombre: "Toxinas / Metales pesados" },
-  { claves: ["trigliceridos"], nombre: "Triglicéridos" },
-  { claves: ["colesterol"], nombre: "Colesterol" },
-  { claves: ["piel", "colageno", "melanina", "humectacion cutanea"], nombre: "Piel" },
-  { claves: ["ojo ", "arrugas de colageno", "zeaxantina", "flacidez"], nombre: "Vista / Salud ocular" },
-  { claves: ["tiroide"], nombre: "Tiroides" },
-  { claves: ["pulmon", "respirator"], nombre: "Pulmón / Función respiratoria" },
-  { claves: ["inmunolog"], nombre: "Sistema inmunológico bajo" },
+  // R11 Enfermedad de Hueso Reumatoide
+  {
+    claves: ["cartilago", "articula", "calcificacion cervical", "calcificacion lumbar"],
+    nombre: "Desgaste de cartílago",
+  },
+  { claves: ["artritis", "reumatismo", "reumatoide"], nombre: "Artritis / Reumatismo" },
+  // R12 Glucosa en la sangre / R05 Función Pancreática
+  { claves: ["glucosa", "insulina", "glucosa en orina"], nombre: "Glucosa" },
+  { claves: ["pancreas", "pancreatica", "polipeptido pancreatico", "glucagon"], nombre: "Páncreas / Resistencia a la insulina" },
+  // R14 Toxina Humana / R27 Metales Pesados
+  {
+    claves: [
+      "toxina humana",
+      "pesticida",
+      "metales pesados",
+      "radiacion electromagnetica",
+      "radicales libres",
+      "bebidas carbonatadas",
+      "plomo",
+      "mercurio",
+      "cadmio",
+      "cromo",
+      "arsenico",
+      "antimonio",
+      "talio",
+      "aluminio",
+    ],
+    nombre: "Toxinas / Metales pesados",
+  },
+  // R30 Obesidad / R52 Lipidos Sanguineos / R62 Ácido graso
+  {
+    claves: [
+      "trigliceridos",
+      "obesidad",
+      "tejido adiposo",
+      "hiperinsulinemia",
+      "nucleo hipotalmico",
+      "metabolismo lipidico",
+    ],
+    nombre: "Triglicéridos",
+  },
+  { claves: ["colesterol", "lipidos sanguineos", "lipo proteinas", "lipoproteina de baja densidad"], nombre: "Colesterol" },
+  // R19 Piel / R31 Colágeno
+  {
+    claves: [
+      "piel",
+      "colageno",
+      "melanina",
+      "humectacion cutanea",
+      "grasa cutanea",
+      "inmunidad cutanea",
+      "dilatacion cutanea",
+      "elasticidad cutanea",
+      "endurecimiento cutaneo",
+      "radicales libres cutaneos",
+      "cabello y piel",
+    ],
+    nombre: "Piel",
+  },
+  // R26 Ojo
+  {
+    claves: [
+      "ojo",
+      "arrugas de colageno",
+      "zeaxantina",
+      "flacidez",
+      "bolsas en los ojos",
+      "circulos oscuros",
+      "fatiga visual",
+      "obstruccion linfatica",
+    ],
+    nombre: "Vista / Salud ocular",
+  },
+  // R33 Tiroides
+  {
+    claves: ["tiroide", "tiroxina", "tiroglobulina", "triyodotironina"],
+    nombre: "Tiroides",
+  },
+  // R07 Función Pulmonar / R60 Función respiratoria
+  {
+    claves: [
+      "pulmon",
+      "respirator",
+      "capacidad vital",
+      "capacidad pulmonar total",
+      "vias aereas",
+      "oxigeno arterial",
+      "volumen corriente",
+      "volumen inspiratorio",
+      "capacidad residual funcional",
+      "volumen residual",
+    ],
+    nombre: "Pulmón / Función respiratoria",
+  },
+  // R21 Sistema Inmunológico / R58 Inmunidad humana integral
+  {
+    claves: [
+      "inmunolog",
+      "ganglios linfaticos",
+      "amigdalas",
+      "medula osea",
+      "bazo",
+      "timo",
+      "inmunoglobulina",
+      "inmunidad humana",
+      "celulas inmunes",
+      "molecula inmune",
+      "inmunidad humoral",
+    ],
+    nombre: "Sistema inmunológico bajo",
+  },
   { claves: ["alergia"], nombre: "Alergias" },
   { claves: ["tuberculosis"], nombre: "Tuberculosis" },
-  { claves: ["prostata", "prostatitis"], nombre: "Próstata / Prostatitis", soloSexo: "M" },
-  { claves: ["hormonal masculina", "testosterona"], nombre: "Disfunción hormonal masculina", soloSexo: "M" },
+  // R16 Próstata
   {
-    claves: ["hormonal femenina", "ginecolog", "ovario", "menstrual"],
+    claves: ["prostata", "prostatitis", "hiperplasia prostatica", "calcificacion prostatica"],
+    nombre: "Próstata / Prostatitis",
+    soloSexo: "M",
+  },
+  // R17 Función Sexual Masculina / R41 Hormona Masculina
+  {
+    claves: ["hormona masculina", "testosterona", "gonadotropina", "transmisor de la ereccion", "androgeno"],
+    nombre: "Disfunción hormonal masculina",
+    soloSexo: "M",
+  },
+  // R18 Ginecología / R42 Hormona Femenina / R54 Cyclo Menstrual
+  {
+    claves: [
+      "hormona femenina",
+      "ginecolog",
+      "ovario",
+      "menstrual",
+      "vaginitis",
+      "enfermedad inflamatoria pelvica",
+      "annexitis",
+      "cervicitis",
+      "quistes ovaricos",
+    ],
     nombre: "Salud hormonal femenina",
     soloSexo: "F",
   },
-  { claves: ["sistema hormonal"], nombre: "Sistema hormonal" },
+  // R20 Sistema Endocrino (lo que no sea tiroides, queda como "general")
+  {
+    claves: [
+      "sistema endocrino",
+      "glandulas paratiroides",
+      "glandulas suprarrenales",
+      "glandula pituitaria",
+      "glandula pineal",
+      "secrecion del timo",
+      "secrecion glandular",
+    ],
+    nombre: "Sistema hormonal",
+  },
 ];
 
 // Para vitaminas/aminoácidos/coenzimas/minerales: alias cortos -> nombre
 // exacto del nutriente en nuestro catálogo (nutrientes solo tiene una
-// lista fija y chica, ver tabla `nutrientes`).
+// lista fija y chica, ver tabla `nutrientes`). El escáner reporta más
+// cosas de las que tenemos (ej. Selenio, Lisina, Biotina): esas se dejan
+// sin marcar porque no existen todavía como nutriente en el sistema.
 const MAPA_NUTRIENTES: { claves: string[]; nombre: string }[] = [
   { claves: ["triptofano"], nombre: "Triptófano" },
   { claves: ["coenzima q10", "q10"], nombre: "Coenzima Q10" },
@@ -103,8 +320,11 @@ const MAPA_NUTRIENTES: { claves: string[]; nombre: string }[] = [
   { claves: ["hierro"], nombre: "Hierro" },
   { claves: ["magnesio"], nombre: "Magnesio" },
   { claves: ["zinc"], nombre: "Zinc" },
-  { claves: ["omega"], nombre: "Omega 3" },
-  { claves: ["vitamina b1", "vitamina b2", "vitamina b6", "complejo b"], nombre: "Complejo B" },
+  {
+    claves: ["acido linoleico", "acido linolenico", "acido araquidonico", "acido graso esencial", "omega"],
+    nombre: "Omega 3",
+  },
+  { claves: ["vitamina b1", "vitamina b2", "vitamina b3", "vitamina b6", "complejo b"], nombre: "Complejo B" },
   { claves: ["vitamina b12"], nombre: "Vitamina B12" },
   { claves: ["vitamina c"], nombre: "Vitamina C" },
   { claves: ["vitamina d"], nombre: "Vitamina D" },
