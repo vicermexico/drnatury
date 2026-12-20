@@ -27,6 +27,7 @@ interface Comida {
   producto_imagen: string | null;
   producto_ingredientes: string | null;
   producto_preparacion: string | null;
+  producto_porcion_gramos: number | null;
   calorias_kcal: number | null;
   proteina_g: number | null;
   carbohidratos_g: number | null;
@@ -92,18 +93,47 @@ function hoyISO() {
   ).padStart(2, "0")}`;
 }
 
+interface CatalogoPieza {
+  palabra_clave: string;
+  gramos_por_pieza: number;
+  nombre_pieza: string | null;
+}
+
+// Si el producto de una comida coincide con exactamente un ingrediente del
+// catalogo que tiene una equivalencia practica (ej. "1 pieza de pollo = 150 g"),
+// mostramos esa equivalencia junto a la cantidad. Si coincide con varios (un
+// platillo con mas de un ingrediente convertible) no mostramos nada, para no
+// inventar una conversion que no seria exacta.
+function equivalenciaPractica(
+  ingredientesTexto: string | null,
+  porcionGramos: number | null,
+  catalogoPiezas: CatalogoPieza[]
+): string | null {
+  if (!ingredientesTexto || !porcionGramos) return null;
+  const texto = ingredientesTexto.toLowerCase();
+  const coincidencias = catalogoPiezas.filter((p) => texto.includes(p.palabra_clave.toLowerCase()));
+  if (coincidencias.length !== 1) return null;
+  const { gramos_por_pieza, nombre_pieza } = coincidencias[0];
+  if (!gramos_por_pieza) return null;
+  const piezas = Math.max(1, Math.round(porcionGramos / gramos_por_pieza));
+  const nombre = nombre_pieza ?? "pieza";
+  return `≈ ${piezas} ${nombre}${piezas === 1 ? "" : "s"}`;
+}
+
 export function PlanCalendario({
   fechaInicio,
   comidas,
   objetivoPeso,
   nivelActividad,
   caloriasObjetivoDia,
+  catalogoPiezas = [],
 }: {
   fechaInicio: string;
   comidas: Comida[];
   objetivoPeso?: string | null;
   nivelActividad?: string | null;
   caloriasObjetivoDia?: number | null;
+  catalogoPiezas?: CatalogoPieza[];
 }) {
   const dias = useMemo(() => {
     const porDia = new Map<string, Comida[]>();
@@ -240,6 +270,11 @@ export function PlanCalendario({
           const abierta = comidaAbierta === c.id;
           const tieneProducto = !!c.producto_nombre;
           const Icono = TIPO_ICONOS[c.tipo_comida] ?? UtensilsCrossed;
+          const equivalencia = equivalenciaPractica(
+            c.producto_ingredientes,
+            c.producto_porcion_gramos,
+            catalogoPiezas
+          );
 
           return (
             <div
@@ -258,7 +293,12 @@ export function PlanCalendario({
                     <p className="font-medium text-sm text-slate-800">
                       {TIPO_ETIQUETAS[c.tipo_comida] ?? c.tipo_comida}
                     </p>
-                    <p className="text-xs text-slate-400">{c.hora?.slice(0, 5)} hrs</p>
+                    <p className="text-xs text-slate-400">
+                      {c.hora?.slice(0, 5)} hrs
+                      {equivalencia && (
+                        <span className="text-emerald-600 font-medium"> · {equivalencia}</span>
+                      )}
+                    </p>
                   </div>
                 </div>
                 {abierta ? (

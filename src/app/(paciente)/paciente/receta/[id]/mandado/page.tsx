@@ -2,31 +2,25 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { requireAuth } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { ArrowLeft, ShoppingCart, Package } from "lucide-react";
+import { ArrowLeft, ShoppingCart } from "lucide-react";
+import { calcularMandado, type ComidaParaMandado, type ProductoCompraCatalogo } from "@/lib/dieta/mandado-calculo";
+import { MandadoClient } from "./MandadoClient";
 
-interface ProductoCompra {
-  id: string;
-  palabra_clave: string;
-  nombre_generico: string;
-  marca_sugerida: string;
-  tienda_sugerida: string;
-  presentacion: string | null;
-  costo_estimado_mxn: number;
-  categoria: string;
-  imagen_url: string | null;
+function sumarDias(fechaISO: string, dias: number) {
+  const [y, m, d] = fechaISO.split("-").map(Number);
+  const fecha = new Date(y, m - 1, d);
+  fecha.setDate(fecha.getDate() + dias);
+  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, "0")}-${String(
+    fecha.getDate()
+  ).padStart(2, "0")}`;
 }
 
-const ETIQUETA_CATEGORIA: Record<string, string> = {
-  proteina: "Proteínas",
-  lacteo: "Lácteos",
-  carbohidrato: "Carbohidratos",
-  grasa: "Grasas y semillas",
-  fruta: "Frutas",
-  verdura: "Verduras",
-  otro: "Otros",
-};
-
-const ORDEN_CATEGORIA = ["proteina", "lacteo", "carbohidrato", "fruta", "verdura", "grasa", "otro"];
+function hoyISO() {
+  const hoy = new Date();
+  return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}-${String(
+    hoy.getDate()
+  ).padStart(2, "0")}`;
+}
 
 export default async function MiMandadoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -35,7 +29,7 @@ export default async function MiMandadoPage({ params }: { params: Promise<{ id: 
 
   const { data: receta } = await supabase
     .from("recetas")
-    .select("id, patient_id")
+    .select("id, patient_id, fecha_inicio_dieta")
     .eq("id", id)
     .single();
 
@@ -43,37 +37,60 @@ export default async function MiMandadoPage({ params }: { params: Promise<{ id: 
     notFound();
   }
 
-  const { data: comidas } = await supabase
+  const { data: comidasRaw } = await supabase
     .from("receta_plan_comidas")
-    .select("productos_dieta ( ingredientes_texto )")
-    .eq("receta_id", id);
+    .select(
+      `fecha, productos_dieta ( porcion_gramos, ingredientes_texto, alimentos ( grupo ) )`
+    )
+    .eq("receta_id", id)
+    .order("fecha", { ascending: true });
 
-  const textosIngredientes = (comidas ?? [])
-    .map((c) => {
-      const producto = Array.isArray(c.productos_dieta) ? c.productos_dieta[0] : c.productos_dieta;
-      return producto?.ingredientes_texto ?? "";
-    })
-    .join(" | ")
-    .toLowerCase();
-
-  const { data: catalogo } = await supabase
+  const { data: catalogoRaw } = await supabase
     .from("productos_compra")
     .select(
-      "id, palabra_clave, nombre_generico, marca_sugerida, tienda_sugerida, presentacion, costo_estimado_mxn, categoria, imagen_url"
+      "id, palabra_clave, nombre_generico, marca_sugerida, tienda_sugerida, presentacion, costo_estimado_mxn, categoria, imagen_url, gramos_por_presentacion, gramos_por_pieza, nombre_pieza, precios_tienda"
     )
     .eq("activo", true);
 
-  const productosUsados: ProductoCompra[] = (catalogo ?? []).filter((p) =>
-    textosIngredientes.includes(p.palabra_clave.toLowerCase())
-  );
+  const catalogo: ProductoCompraCatalogo[] = (catalogoRaw ?? []).map((p) => ({
+    ...p,
+    costo_estimado_mxn: Number(p.costo_estimado_mxn),
+    precios_tienda: (p.precios_tienda as Record<string, number> | null) ?? null,
+  }));
 
-  const porCategoria = new Map<string, ProductoCompra[]>();
-  for (const p of productosUsados) {
-    if (!porCategoria.has(p.categoria)) porCategoria.set(p.categoria, []);
-    porCategoria.get(p.categoria)!.push(p);
-  }
+  const comidas: ComidaParaMandado[] = (comidasRaw ?? []).map((c) => {
+    const producto = Array.isArray(c.productos_dieta) ? c.productos_dieta[0] : c.productos_dieta;
+    const alimento = producto
+      ? Array.isArray(producto.alimentos)
+        ? producto.alimentos[0]
+        : producto.alimentos
+      : null;
+    return {
+      fecha: c.fecha as string,
+      porcion_gramos: producto?.porcion_gramos ?? null,
+      ingredientes_texto: producto?.ingredientes_texto ?? null,
+      es_platillo: alimento?.grupo === "platillo",
+    };
+  });
 
-  const costoTotal = productosUsados.reduce((acc, p) => acc + Number(p.costo_estimado_mxn), 0);
+  const fechaInicio = receta.fecha_inicio_dieta as string | null;
+  const hoy = hoyISO();
+  const inicioVentana = fechaInicio && fechaInicio > hoy ? fechaInicio : fechaInicio ?? hoy;
+
+  const datos = {
+    semana: calcularMandado(
+      comidas.filter((c) => c.fecha >= inicioVentana && c.fecha < sumarDias(inicioVentana, 7)),
+      catalogo
+    ),
+    quincena: calcularMandado(
+      comidas.filter((c) => c.fecha >= inicioVentana && c.fecha < sumarDias(inicioVentana, 15)),
+      catalogo
+    ),
+    mes: calcularMandado(
+      comidas.filter((c) => c.fecha >= inicioVentana && c.fecha < sumarDias(inicioVentana, 30)),
+      catalogo
+    ),
+  };
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -92,68 +109,10 @@ export default async function MiMandadoPage({ params }: { params: Promise<{ id: 
           <h1 className="text-xl font-semibold text-slate-900">Mi mandado</h1>
         </div>
         <p className="text-sm text-slate-500 mb-5">
-          Los productos que necesitas comprar para tu dieta, con la marca y tienda sugeridas.
+          Lo que necesitas comprar según tu plan, con marca, tienda y costo sugeridos.
         </p>
 
-        {productosUsados.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            Todavía no hay un mandado generado para esta receta.
-          </p>
-        ) : (
-          <>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 mb-5 flex items-center justify-between shadow-sm">
-              <span className="text-sm text-slate-500">Costo total aproximado</span>
-              <span className="text-lg font-semibold text-emerald-700">
-                ${costoTotal.toLocaleString("es-MX")} MXN
-              </span>
-            </div>
-
-            <div className="space-y-5">
-              {ORDEN_CATEGORIA.filter((cat) => porCategoria.has(cat)).map((cat) => (
-                <div key={cat}>
-                  <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">
-                    {ETIQUETA_CATEGORIA[cat] ?? cat}
-                  </h2>
-                  <div className="space-y-2">
-                    {porCategoria.get(cat)!.map((p) => (
-                      <div
-                        key={p.id}
-                        className="rounded-xl border border-slate-200 bg-white p-3 flex items-center gap-3 shadow-sm"
-                      >
-                        {p.imagen_url ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={p.imagen_url}
-                            alt={p.nombre_generico}
-                            className="w-12 h-12 object-cover rounded-lg border border-slate-200 bg-slate-50 shrink-0"
-                          />
-                        ) : (
-                          <div className="w-12 h-12 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0">
-                            <Package className="w-5 h-5 text-slate-300" strokeWidth={1.5} />
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="font-medium text-sm text-slate-800">{p.nombre_generico}</p>
-                          <p className="text-xs text-slate-500">
-                            {p.marca_sugerida} · {p.presentacion}
-                          </p>
-                          <p className="text-xs text-slate-400">{p.tienda_sugerida}</p>
-                        </div>
-                        <span className="text-sm font-medium text-slate-700 shrink-0">
-                          ${Number(p.costo_estimado_mxn).toLocaleString("es-MX")}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <p className="text-xs text-slate-400 mt-6">
-              Los costos son aproximados y pueden variar según la tienda, la región y la fecha.
-            </p>
-          </>
-        )}
+        <MandadoClient datos={datos} />
       </div>
     </div>
   );
