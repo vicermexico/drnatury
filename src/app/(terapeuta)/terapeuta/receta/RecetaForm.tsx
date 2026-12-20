@@ -33,8 +33,15 @@ export function RecetaForm({
   const [busqueda, setBusqueda] = useState("");
   const [opciones, setOpciones] = useState<PacienteOpcion[]>([]);
   const [buscando, setBuscando] = useState(false);
+  const [busquedaHecha, setBusquedaHecha] = useState(false);
   const [paciente, setPaciente] = useState<PacienteOpcion | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [mostrarRegistro, setMostrarRegistro] = useState(false);
+  const [nuevoNombre, setNuevoNombre] = useState("");
+  const [nuevoTelefono, setNuevoTelefono] = useState("");
+  const [registrando, setRegistrando] = useState(false);
+  const [errorRegistro, setErrorRegistro] = useState<string | null>(null);
 
   const [estaturaCm, setEstaturaCm] = useState("");
   const [pesoKg, setPesoKg] = useState("");
@@ -60,6 +67,7 @@ export function RecetaForm({
     }
     debounceRef.current = setTimeout(async () => {
       setBuscando(true);
+      setBusquedaHecha(false);
       try {
         const res = await fetch(`/api/pacientes/buscar?q=${encodeURIComponent(busqueda.trim())}`);
         const data = await res.json();
@@ -68,12 +76,63 @@ export function RecetaForm({
         setOpciones([]);
       } finally {
         setBuscando(false);
+        setBusquedaHecha(true);
       }
     }, 350);
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [busqueda, paciente]);
+
+  function abrirRegistro() {
+    setErrorRegistro(null);
+    setNuevoNombre(busqueda.trim());
+    setNuevoTelefono("");
+    setMostrarRegistro(true);
+  }
+
+  async function onRegistrarPaciente() {
+    setErrorRegistro(null);
+
+    const nombre = nuevoNombre.trim();
+    const telefono = nuevoTelefono.replace(/\D/g, "");
+    if (!nombre) {
+      setErrorRegistro("Escribe el nombre del paciente.");
+      return;
+    }
+    if (telefono.length < 10) {
+      setErrorRegistro("Ingresa un teléfono válido de 10 dígitos.");
+      return;
+    }
+
+    setRegistrando(true);
+    try {
+      const res = await fetch("/api/patients/quick", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: nombre, phone: telefono }),
+      });
+      const data = await res.json();
+      if (res.status === 409 && data?.profile) {
+        // Ya existía un paciente con ese teléfono: lo seleccionamos directo.
+        setPaciente(data.profile);
+        setMostrarRegistro(false);
+        setOpciones([]);
+        return;
+      }
+      if (!res.ok) {
+        setErrorRegistro(data?.message || "No se pudo registrar al paciente.");
+        return;
+      }
+      setPaciente({ id: data.id, name: data.name, phone: data.phone, birth_date: null });
+      setMostrarRegistro(false);
+      setOpciones([]);
+    } catch {
+      setErrorRegistro("Error de conexión. Intenta de nuevo.");
+    } finally {
+      setRegistrando(false);
+    }
+  }
 
   function toggle(set: Set<string>, id: string, setter: (s: Set<string>) => void) {
     const copia = new Set(set);
@@ -174,7 +233,10 @@ export function RecetaForm({
               className="w-full rounded-md border p-2"
               placeholder="Busca por nombre o teléfono..."
               value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
+              onChange={(e) => {
+                setBusqueda(e.target.value);
+                setMostrarRegistro(false);
+              }}
             />
             {buscando && <p className="text-xs text-gray-400 mt-1">Buscando...</p>}
             {opciones.length > 0 && (
@@ -195,6 +257,66 @@ export function RecetaForm({
                   </li>
                 ))}
               </ul>
+            )}
+
+            {!buscando &&
+              busquedaHecha &&
+              opciones.length === 0 &&
+              busqueda.trim().length >= 2 &&
+              !mostrarRegistro && (
+                <div className="mt-2 rounded-md border border-dashed p-2">
+                  <p className="text-xs text-gray-500">
+                    No encontramos ningún paciente con &quot;{busqueda.trim()}&quot;.
+                  </p>
+                  <button
+                    type="button"
+                    className="mt-1 text-sm text-blue-600 underline"
+                    onClick={abrirRegistro}
+                  >
+                    + Registrar paciente nuevo
+                  </button>
+                </div>
+              )}
+
+            {mostrarRegistro && (
+              <div className="mt-2 rounded-md border p-3 space-y-2 bg-gray-50">
+                <p className="text-sm font-medium">Registrar paciente nuevo</p>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1">Nombre completo</label>
+                  <input
+                    className="w-full rounded-md border p-2 text-sm"
+                    value={nuevoNombre}
+                    onChange={(e) => setNuevoNombre(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1">Teléfono (10 dígitos)</label>
+                  <input
+                    className="w-full rounded-md border p-2 text-sm"
+                    placeholder="81XXXXXXXX"
+                    value={nuevoTelefono}
+                    onChange={(e) => setNuevoTelefono(e.target.value)}
+                  />
+                </div>
+                {errorRegistro && <p className="text-xs text-red-600">{errorRegistro}</p>}
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={registrando}
+                    onClick={onRegistrarPaciente}
+                    className="rounded-md bg-green-600 text-white text-sm px-3 py-1.5 disabled:opacity-60"
+                  >
+                    {registrando ? "Registrando..." : "Registrar y continuar"}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-xs text-gray-500 underline"
+                    onClick={() => setMostrarRegistro(false)}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         )}
