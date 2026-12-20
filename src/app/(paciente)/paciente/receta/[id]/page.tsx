@@ -26,7 +26,8 @@ export default async function RecetaDetallePage({
     .from("receta_plan_comidas")
     .select(
       `id, fecha, tipo_comida, hora, cantidad_texto,
-       productos_dieta ( marca, nombre_producto, imagen_url, ingredientes_texto, modo_preparacion )`
+       productos_dieta ( marca, nombre_producto, imagen_url, ingredientes_texto, modo_preparacion,
+         calorias_kcal, proteina_g, carbohidratos_g, grasa_g, fibra_g, azucar_g, sodio_mg, colesterol_mg, potasio_mg )`
     )
     .eq("receta_id", id)
     .order("fecha", { ascending: true })
@@ -59,6 +60,15 @@ export default async function RecetaDetallePage({
             producto_imagen: producto?.imagen_url ?? null,
             producto_ingredientes: producto?.ingredientes_texto ?? null,
             producto_preparacion: producto?.modo_preparacion ?? null,
+            calorias_kcal: producto?.calorias_kcal ?? null,
+            proteina_g: producto?.proteina_g ?? null,
+            carbohidratos_g: producto?.carbohidratos_g ?? null,
+            grasa_g: producto?.grasa_g ?? null,
+            fibra_g: producto?.fibra_g ?? null,
+            azucar_g: producto?.azucar_g ?? null,
+            sodio_mg: producto?.sodio_mg ?? null,
+            colesterol_mg: producto?.colesterol_mg ?? null,
+            potasio_mg: producto?.potasio_mg ?? null,
           };
         })}
       />

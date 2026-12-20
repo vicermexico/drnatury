@@ -18,6 +18,7 @@ interface ProductoElegible {
   id: string;
   porcion_cantidad: string | null;
   prioridad: boolean; // true si aporta algun nutriente que al paciente le falta
+  esPlatillo: boolean; // true si es una receta completa (alimentos.grupo = 'platillo')
 }
 
 /**
@@ -46,16 +47,16 @@ export async function generarPlanComidas(recetaId: string) {
     (n: { id: string }) => n.id
   );
 
-  // 1) Catalogo de productos activos + su alimento (para saber tipos_comida)
+  // 1) Catalogo de productos activos + su alimento (para saber tipos_comida y grupo)
   const { data: productos } = await admin
     .from("productos_dieta")
-    .select("id, porcion_cantidad, alimento_id, alimentos(tipos_comida)")
+    .select("id, porcion_cantidad, alimento_id, alimentos(tipos_comida, grupo)")
     .eq("activo", true);
 
   const productosList = productos ?? [];
 
   // 2) Aptitud por padecimiento (solo si hay padecimientos marcados)
-  let aptosPorProducto = new Map<string, Set<string>>();
+  const aptosPorProducto = new Map<string, Set<string>>();
   if (padecimientoIds.length > 0 && productosList.length > 0) {
     const { data: filas } = await admin
       .from("producto_padecimiento")
@@ -109,21 +110,32 @@ export async function generarPlanComidas(recetaId: string) {
     }
     const alimento = Array.isArray(prod.alimentos)
       ? prod.alimentos[0]
-      : (prod.alimentos as { tipos_comida: string[] } | null);
+      : (prod.alimentos as { tipos_comida: string[]; grupo: string | null } | null);
     const tipos = (alimento?.tipos_comida ?? []) as string[];
+    const esPlatillo = alimento?.grupo === "platillo";
     for (const tipo of tipos) {
       if (TIPOS_COMIDA.includes(tipo as TipoComida)) {
         bolsas[tipo as TipoComida].push({
           id: prod.id,
           porcion_cantidad: prod.porcion_cantidad,
           prioridad: productosPrioritarios.has(prod.id),
+          esPlatillo,
         });
       }
     }
   }
 
+  // Las recetas completas (platillos: proteina + verdura + preparacion, no un
+  // ingrediente suelto) van primero en la rotacion -- los ingredientes sueltos
+  // viejos (ej. "Queso panela" solo) quedan como respaldo para cuando el
+  // catalogo de recetas todavia no cubre la combinacion de padecimientos del
+  // paciente, en vez de desaparecer de golpe.
   for (const tipo of TIPOS_COMIDA) {
-    bolsas[tipo].sort((a, b) => Number(b.prioridad) - Number(a.prioridad));
+    bolsas[tipo].sort(
+      (a, b) =>
+        Number(b.esPlatillo) - Number(a.esPlatillo) ||
+        Number(b.prioridad) - Number(a.prioridad)
+    );
   }
 
   // 5) Borrar plan anterior de esta receta (si se regenera) y armar el nuevo
