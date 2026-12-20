@@ -25,52 +25,90 @@ export async function POST(request: NextRequest) {
     );
   }
   const admin = createAdminClient();
-  // Verificar que el telefono no este registrado ya (ignorar soft-deleted)
+  // Buscar cualquier perfil con este telefono, incluyendo los dados de baja
+  // (soft-delete). No basta con ignorar los dados de baja: su cuenta de
+  // acceso (auth.users, con el email derivado del telefono) sigue existiendo
+  // y no se puede borrar mientras el perfil exista -- por regla nunca se
+  // borra de verdad a un paciente -- asi que si alguien vuelve a registrar
+  // ese mismo telefono hay que REACTIVAR ese perfil viejo en vez de intentar
+  // crear uno nuevo (lo cual fallaria por el correo ya usado).
   const { data: existing } = await admin
     .from("profiles")
-    .select("id")
+    .select("id, deleted_at")
     .eq("phone", phone)
-    .is("deleted_at", null)
     .maybeSingle();
-  if (existing) {
+
+  if (existing && !existing.deleted_at) {
     return NextResponse.json(
       { error: "ALREADY_REGISTERED", message: "Este numero ya esta registrado" },
       { status: 409 }
     );
   }
-  // Crear usuario en auth.users
-  const { data: authUser, error: createError } = await admin.auth.admin.createUser({
-    email: phoneToEmail(phone),
-    password: derivePatientPassword(phone),
-    email_confirm: true,
-  });
-  if (createError || !authUser.user) {
-    return NextResponse.json(
-      { error: "AUTH_ERROR", message: "Error al crear la cuenta" },
-      { status: 500 }
-    );
-  }
-  // Insertar perfil
-  const { error: profileError } = await admin.from("profiles").insert({
-    id: authUser.user.id,
-    phone,
-    name: name.trim(),
-    address: address?.trim() || null,
-    age: age ? parseInt(age, 10) : null,
-    sex: sex || null,
-    city: city?.trim() || null,
-    branch_id,
-    email: email?.trim() || null,
-    consultation_reason: consultation_reason?.trim() || null,
-    roles: ["PACIENTE"],
-  });
-  if (profileError) {
-    // Rollback: eliminar el usuario de auth si el perfil fallo
-    await admin.auth.admin.deleteUser(authUser.user.id);
-    return NextResponse.json(
-      { error: "PROFILE_ERROR", message: "Error al guardar el perfil" },
-      { status: 500 }
-    );
+
+  let patientId: string;
+
+  if (existing && existing.deleted_at) {
+    // Reactivar: el usuario de acceso (auth.users) ya existe con la misma
+    // formula de email/password derivada del telefono, no hace falta
+    // tocarlo. Solo se reactiva el perfil con los datos nuevos.
+    patientId = existing.id;
+    const { error: reactivateError } = await admin
+      .from("profiles")
+      .update({
+        deleted_at: null,
+        name: name.trim(),
+        address: address?.trim() || null,
+        age: age ? parseInt(age, 10) : null,
+        sex: sex || null,
+        city: city?.trim() || null,
+        branch_id,
+        email: email?.trim() || null,
+        consultation_reason: consultation_reason?.trim() || null,
+        roles: ["PACIENTE"],
+      })
+      .eq("id", patientId);
+    if (reactivateError) {
+      return NextResponse.json(
+        { error: "PROFILE_ERROR", message: "Error al reactivar el perfil" },
+        { status: 500 }
+      );
+    }
+  } else {
+    // Crear usuario en auth.users
+    const { data: authUser, error: createError } = await admin.auth.admin.createUser({
+      email: phoneToEmail(phone),
+      password: derivePatientPassword(phone),
+      email_confirm: true,
+    });
+    if (createError || !authUser.user) {
+      return NextResponse.json(
+        { error: "AUTH_ERROR", message: "Error al crear la cuenta" },
+        { status: 500 }
+      );
+    }
+    patientId = authUser.user.id;
+    // Insertar perfil
+    const { error: profileError } = await admin.from("profiles").insert({
+      id: patientId,
+      phone,
+      name: name.trim(),
+      address: address?.trim() || null,
+      age: age ? parseInt(age, 10) : null,
+      sex: sex || null,
+      city: city?.trim() || null,
+      branch_id,
+      email: email?.trim() || null,
+      consultation_reason: consultation_reason?.trim() || null,
+      roles: ["PACIENTE"],
+    });
+    if (profileError) {
+      // Rollback: eliminar el usuario de auth si el perfil fallo
+      await admin.auth.admin.deleteUser(patientId);
+      return NextResponse.json(
+        { error: "PROFILE_ERROR", message: "Error al guardar el perfil" },
+        { status: 500 }
+      );
+    }
   }
   // Auto-login tras registro
   const { supabase, applyTo } = createRouteClient(request);

@@ -60,7 +60,12 @@ export async function POST(request: NextRequest) {
     .eq("id", userId)
     .single();
 
-  // Limpiar auth eliminado con ese teléfono si hubiera
+  // Si existe un perfil dado de baja (soft-delete) con este teléfono, se
+  // reactiva en vez de crear uno nuevo: su cuenta de acceso (auth.users,
+  // con el email derivado del teléfono) sigue existiendo y no se puede
+  // borrar mientras el perfil exista -- por regla nunca se borra de verdad
+  // a un paciente -- así que intentar crear un usuario nuevo con ese mismo
+  // correo siempre fallaría.
   const { data: deletedProfile } = await admin
     .from("profiles")
     .select("id")
@@ -68,41 +73,62 @@ export async function POST(request: NextRequest) {
     .not("deleted_at", "is", null)
     .maybeSingle();
 
+  let profile: { id: string; name: string; phone: string } | null = null;
+
   if (deletedProfile) {
-    await admin.auth.admin.deleteUser(deletedProfile.id);
-  }
+    const { data: reactivated, error: reactivateErr } = await admin
+      .from("profiles")
+      .update({
+        deleted_at: null,
+        name: name.trim(),
+        branch_id: callerProfile?.branch_id ?? null,
+        roles: ["PACIENTE"],
+      })
+      .eq("id", deletedProfile.id)
+      .select("id, name, phone")
+      .single();
 
-  const { data: authUser, error: createErr } = await admin.auth.admin.createUser({
-    email: phoneToEmail(normalizedPhone),
-    password: derivePatientPassword(normalizedPhone),
-    email_confirm: true,
-  });
+    if (reactivateErr || !reactivated) {
+      return NextResponse.json(
+        { error: "PROFILE_ERROR", message: "Error al reactivar el perfil" },
+        { status: 500 }
+      );
+    }
+    profile = reactivated;
+  } else {
+    const { data: authUser, error: createErr } = await admin.auth.admin.createUser({
+      email: phoneToEmail(normalizedPhone),
+      password: derivePatientPassword(normalizedPhone),
+      email_confirm: true,
+    });
 
-  if (createErr || !authUser.user) {
-    return NextResponse.json(
-      { error: "AUTH_ERROR", message: "Error al crear la cuenta de acceso" },
-      { status: 500 }
-    );
-  }
+    if (createErr || !authUser.user) {
+      return NextResponse.json(
+        { error: "AUTH_ERROR", message: "Error al crear la cuenta de acceso" },
+        { status: 500 }
+      );
+    }
 
-  const { data: profile, error: profileErr } = await admin
-    .from("profiles")
-    .insert({
-      id: authUser.user.id,
-      phone: normalizedPhone,
-      name: name.trim(),
-      branch_id: callerProfile?.branch_id ?? null,
-      roles: ["PACIENTE"],
-    })
-    .select("id, name, phone")
-    .single();
+    const { data: created, error: profileErr } = await admin
+      .from("profiles")
+      .insert({
+        id: authUser.user.id,
+        phone: normalizedPhone,
+        name: name.trim(),
+        branch_id: callerProfile?.branch_id ?? null,
+        roles: ["PACIENTE"],
+      })
+      .select("id, name, phone")
+      .single();
 
-  if (profileErr) {
-    await admin.auth.admin.deleteUser(authUser.user.id);
-    return NextResponse.json(
-      { error: "PROFILE_ERROR", message: "Error al guardar el perfil" },
-      { status: 500 }
-    );
+    if (profileErr) {
+      await admin.auth.admin.deleteUser(authUser.user.id);
+      return NextResponse.json(
+        { error: "PROFILE_ERROR", message: "Error al guardar el perfil" },
+        { status: 500 }
+      );
+    }
+    profile = created;
   }
 
   return NextResponse.json(profile, { status: 201 });
