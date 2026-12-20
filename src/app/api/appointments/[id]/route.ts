@@ -2,8 +2,10 @@ import { type NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { sendPushNotification } from "@/lib/push/send";
+import { sendWhatsApp } from "@/lib/whatsapp/send";
 import { formatCSTDate, formatCSTTime } from "@/lib/appointments/availability";
 import { verifyConfirmToken } from "@/lib/appointments/tokens";
+import { updateGoogleCalendarEvent } from "@/lib/calendar/google-events";
 import type { TemplateKey } from "@/lib/whatsapp/templates";
 
 export async function GET(
@@ -48,8 +50,8 @@ export async function PATCH(
   const { data: appt } = await admin
     .from("appointments")
     .select(`
-      id, status, branch_id, patient_id, starts_at, ends_at,
-      profiles!patient_id(name),
+      id, status, branch_id, patient_id, starts_at, ends_at, google_event_id,
+      profiles!patient_id(name, phone),
       branches(name),
       therapists:profiles!therapist_id(id, name)
     `)
@@ -133,7 +135,11 @@ export async function PATCH(
 
   const { error: updateErr } = await admin
     .from("appointments")
-    .update({ starts_at, ends_at, status: "PENDIENTE" })
+    // reminder_sent se reinicia a false: si ya se había mandado el
+    // recordatorio para la fecha/hora vieja, el cron de recordatorios
+    // (src/app/api/cron/reminders/route.ts) debe poder volver a mandarlo
+    // para la fecha/hora nueva.
+    .update({ starts_at, ends_at, status: "PENDIENTE", reminder_sent: false })
     .eq("id", id);
 
   if (updateErr) {
@@ -141,7 +147,7 @@ export async function PATCH(
   }
 
   // Notificar a todos que la cita fue reagendada
-  const patient   = Array.isArray(appt.profiles)   ? appt.profiles[0]   : appt.profiles   as { name: string } | null;
+  const patient   = Array.isArray(appt.profiles)   ? appt.profiles[0]   : appt.profiles   as { name: string; phone: string | null } | null;
   const branchData = Array.isArray(appt.branches)  ? appt.branches[0]   : appt.branches   as { name: string } | null;
   const therapist = Array.isArray(appt.therapists) ? appt.therapists[0] : appt.therapists as { id: string; name: string } | null;
 
@@ -151,6 +157,13 @@ export async function PATCH(
     time: formatCSTTime(starts_at),
     branch_name: branchData?.name ?? "",
   };
+
+  // Si la cita ya tenía un evento en el Google Calendar de Master (creado
+  // al agendar), hay que moverlo a la fecha/hora nueva en vez de dejarlo
+  // apuntando a la vieja. Nunca bloquea el reagendado si Google falla.
+  if (appt.google_event_id) {
+    await updateGoogleCalendarEvent(appt.google_event_id, starts_at, ends_at);
+  }
 
   // Obtener Master y Asistente
   const { data: staffProfiles } = await admin
@@ -167,6 +180,12 @@ export async function PATCH(
       sendPushNotification(userId, "appointment_booked" as TemplateKey, vars)
     )
   );
+
+  // Mensaje real de WhatsApp al paciente con la fecha/hora nueva (antes
+  // solo se mandaba una notificación push — ver CLAUDE.md regla 7).
+  if (patient?.phone) {
+    await sendWhatsApp(patient.phone, "appointment_rescheduled", vars);
+  }
 
   return NextResponse.json({ id, starts_at, ends_at, status: "PENDIENTE" });
 }
