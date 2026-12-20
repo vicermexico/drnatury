@@ -16,7 +16,7 @@ export default async function BarakFlexPage() {
     .maybeSingle();
 
   return (
-    <div className="h-[100dvh] overflow-hidden overscroll-none bg-white flex flex-col items-center sm:py-6">
+    <div className="chat-overscroll-lock h-[100dvh] overflow-hidden overscroll-none bg-white flex flex-col items-center sm:py-6">
       <div className="w-full max-w-md h-full flex flex-col">
         <PublicChatDemo
           bot="pomada"

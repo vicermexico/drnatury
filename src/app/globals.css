@@ -9,15 +9,19 @@
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
-html,
-body {
-  /* Evita que el navegador del celular interprete el jalón hacia abajo
-     como "recargar pagina" (pull-to-refresh) en TODA la pagina, no solo
-     dentro del cuadro del chat -- si no, el gesto se activa a nivel de
-     toda la pagina y borra la conversacion igual aunque el chat ya
-     tenga su propio candado. OJO: no ponerle height fijo aqui, porque
-     eso bloquea el scroll normal de la pagina cuando el contenido es
-     mas alto que la pantalla (eso fue lo que paso). */
+/* Candado contra pull-to-refresh SOLO para la pagina publica del chat
+   (/chat) -- ahi si no queremos que el jalon hacia abajo recargue la
+   pagina y borre la conversacion, aunque el cuadro del chat ya tenga su
+   propio candado (el gesto se podia seguir activando a nivel de toda
+   la pagina). Antes este candado estaba puesto en TODA la app (html,
+   body), lo que sin querer le quitaba el pull-to-refresh normal a
+   Master, Terapeuta, Paciente, Asistente y Almacen tambien -- por eso
+   se limita con :has() a solo cuando existe el elemento con la clase
+   chat-overscroll-lock (la pagina del chat la trae puesta). OJO: no
+   ponerle height fijo a html/body, porque eso bloquea el scroll normal
+   de la pagina cuando el contenido es mas alto que la pantalla (eso fue
+   lo que paso antes). */
+body:has(.chat-overscroll-lock) {
   overscroll-behavior-y: none;
 }
 body {
