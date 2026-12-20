@@ -3,6 +3,7 @@ import Link from "next/link";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { PatientActions } from "./PatientActions";
 import { IrisPanel } from "./IrisPanel";
+import { CitaAccionesToggle } from "@/components/agenda/CitaAccionesToggle";
 import type { AppointmentStatus } from "@/types";
 
 async function getPatient(id: string) {
@@ -34,6 +35,16 @@ async function getAppointments(patientId: string) {
     .eq("patient_id", patientId)
     .is("deleted_at", null)
     .order("starts_at", { ascending: false });
+  return data ?? [];
+}
+
+async function getRecetas(patientId: string) {
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("recetas")
+    .select("id, created_at, fecha_inicio_dieta, padecimientos")
+    .eq("patient_id", patientId)
+    .order("created_at", { ascending: false });
   return data ?? [];
 }
 
@@ -112,10 +123,11 @@ export default async function PatientDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [patient, appointments, branches] = await Promise.all([
+  const [patient, appointments, branches, recetas] = await Promise.all([
     getPatient(id),
     getAppointments(id),
     getBranches(),
+    getRecetas(id),
   ]);
 
   if (!patient) notFound();
@@ -186,6 +198,41 @@ export default async function PatientDetailPage({
         )}
       </section>
 
+      {/* Historial de recetas / dietas */}
+      <section className="rounded-2xl bg-white border border-gray-200 p-5 space-y-3">
+        <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wide">
+          Historial de recetas
+        </h2>
+        {recetas.length === 0 ? (
+          <p className="text-sm text-gray-400">Sin recetas registradas.</p>
+        ) : (
+          <div className="space-y-2">
+            {recetas.map((r, idx) => {
+              const nombres = Array.isArray(r.padecimientos)
+                ? (r.padecimientos as { nombre: string }[]).map((p) => p.nombre)
+                : [];
+              return (
+                <Link
+                  key={r.id}
+                  href={`/master/pacientes/${patient.id}/recetas/${r.id}`}
+                  className="flex items-center justify-between rounded-xl bg-gray-50 px-4 py-3 hover:bg-gray-100 transition"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-gray-900">
+                      {idx === 0 ? "🌿 Dieta actual" : "📋 Dieta anterior"} — {formatDate(r.fecha_inicio_dieta ?? r.created_at)}
+                    </p>
+                    {nombres.length > 0 && (
+                      <p className="text-xs text-gray-400 mt-0.5">{nombres.join(", ")}</p>
+                    )}
+                  </div>
+                  <span className="text-xs text-blue-600 font-medium shrink-0">Ver →</span>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* Historial de citas */}
       <section className="rounded-2xl bg-white border border-gray-200 p-5 space-y-3">
         <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wide">
@@ -216,6 +263,7 @@ export default async function PatientDetailPage({
                     {a.notes}
                   </p>
                 )}
+                <CitaAccionesToggle appointmentId={a.id} currentStatus={a.status} />
               </div>
             ))}
           </div>

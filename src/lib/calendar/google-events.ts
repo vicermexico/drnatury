@@ -63,6 +63,49 @@ export async function createGoogleCalendarEvent(input: GoogleEventInput): Promis
   }
 }
 
+export interface UpdateEventTimeResult {
+  ok: boolean;
+  error?: string;
+}
+
+// Cuando se reagenda una cita desde DrNatury (paciente o staff), hay que
+// mover el mismo evento en el Google Calendar de Master en vez de dejarlo
+// con la fecha/hora vieja. Nunca lanza error hacia arriba -- si Google
+// Calendar no está conectado o falla, el reagendado en DrNatury ya se hizo
+// bien y esto solo se registra en consola para poder diagnosticar.
+export async function updateGoogleCalendarEvent(
+  eventId: string,
+  startISO: string,
+  endISO: string
+): Promise<UpdateEventTimeResult> {
+  try {
+    const accessToken = await getValidAccessToken();
+    if (!accessToken) return { ok: false, error: "No conectado a Google Calendar" };
+
+    const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${eventId}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        start: { dateTime: startISO },
+        end: { dateTime: endISO },
+      }),
+    });
+
+    if (!res.ok) {
+      const bodyText = await res.text();
+      console.error("Error moviendo evento en Google Calendar:", bodyText);
+      return { ok: false, error: `Google respondio ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    console.error("Error en updateGoogleCalendarEvent:", err);
+    return { ok: false, error: err instanceof Error ? err.message : "Error desconocido" };
+  }
+}
+
 export interface UpdateLocationResult {
   ok: boolean;
   error?: string;
