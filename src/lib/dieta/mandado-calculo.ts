@@ -173,6 +173,26 @@ function redondear(n: number) {
   return Math.round(n * 100) / 100;
 }
 
+// Quita acentos para comparar texto sin que importe la ortografia exacta.
+// Hace falta porque en español el acento a veces desaparece al pluralizar
+// (ej. "limón" -> "limones", "jamón" -> "jamones") y sin esto esas clausulas
+// no hacian match con la palabra_clave del catalogo y el ingrediente
+// desaparecia del mandado sin avisar.
+function normalizar(texto: string): string {
+  return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+// Algunos plurales en español no contienen la forma singular como substring
+// (no es solo un acento que desaparece), por ejemplo "nuez" -> "nueces"
+// (la z cambia a c) o "ciruela pasa" -> "ciruelas pasas" (se pluralizan las
+// dos palabras y se rompe el espacio entre ellas). Para esos casos puntuales
+// se registra aquí la forma plural real para que tambien se busque en el
+// texto de la receta y el ingrediente no desaparezca del mandado.
+const PLURALES_IRREGULARES: Record<string, string> = {
+  "nuez de brasil": "nueces de brasil",
+  "ciruela pasa": "ciruelas pasas",
+};
+
 function textoACantidad(texto: string): number | null {
   const t = texto.trim().toLowerCase();
   if (t === "media" || t === "medio") return 0.5;
@@ -224,8 +244,13 @@ function analizarClausula(
   clausula: string,
   catalogo: ProductoCompraCatalogo[]
 ): { productos: ProductoCompraCatalogo[]; gramos: number; exacto: boolean } | null {
-  const texto = clausula.toLowerCase();
-  const coincidencias = catalogo.filter((p) => texto.includes(p.palabra_clave.toLowerCase()));
+  const texto = normalizar(clausula.toLowerCase());
+  const coincidencias = catalogo.filter((p) => {
+    const clave = p.palabra_clave.toLowerCase();
+    if (texto.includes(normalizar(clave))) return true;
+    const plural = PLURALES_IRREGULARES[clave];
+    return plural ? texto.includes(normalizar(plural)) : false;
+  });
   if (coincidencias.length === 0) return null;
 
   const m = clausula.trim().match(PATRON_CANTIDAD);
