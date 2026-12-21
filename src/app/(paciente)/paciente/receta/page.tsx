@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireAuth } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { agruparPadecimientos } from "@/lib/dieta/padecimientos-texto";
 
 const DURACION_PLAN_DIAS = 30;
 
@@ -38,9 +39,7 @@ export default async function PacienteRecetasPage() {
 
       <div className="space-y-3">
         {(recetas ?? []).map((r, idx) => {
-          const padecimientosNombres = Array.isArray(r.padecimientos)
-            ? r.padecimientos.map((p: { nombre: string }) => p.nombre).join(", ")
-            : "";
+          const agrupados = agruparPadecimientos(r.padecimientos);
           const rangoTexto = r.fecha_inicio_dieta
             ? formatoRangoPlan(r.fecha_inicio_dieta as string)
             : null;
@@ -61,8 +60,25 @@ export default async function PacienteRecetasPage() {
                 </div>
                 <span className="text-green-500 text-lg">›</span>
               </div>
-              {padecimientosNombres && (
-                <p className="text-xs text-green-600 mt-2">{padecimientosNombres}</p>
+              {agrupados.tieneGrupos ? (
+                <div className="mt-2 space-y-0.5">
+                  {agrupados.prioridad.length > 0 && (
+                    <p className="text-xs text-green-800">
+                      <span className="font-semibold">Prioridad:</span>{" "}
+                      {agrupados.prioridad.join(", ")}
+                    </p>
+                  )}
+                  {agrupados.tendencia.length > 0 && (
+                    <p className="text-xs text-green-600">
+                      <span className="font-semibold">Tendencia:</span>{" "}
+                      {agrupados.tendencia.join(", ")}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                agrupados.plano.length > 0 && (
+                  <p className="text-xs text-green-600 mt-2">{agrupados.plano.join(", ")}</p>
+                )
               )}
             </Link>
           );
