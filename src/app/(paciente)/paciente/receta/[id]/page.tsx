@@ -4,6 +4,7 @@ import { requireAuth } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PlanCalendario } from "./PlanCalendario";
 import { ShoppingCart } from "lucide-react";
+import { agruparPadecimientos } from "@/lib/dieta/padecimientos-texto";
 
 export default async function RecetaDetallePage({
   params,
@@ -43,9 +44,9 @@ export default async function RecetaDetallePage({
     .eq("activo", true)
     .not("gramos_por_pieza", "is", null);
 
-  const padecimientosNombres = Array.isArray(receta.padecimientos)
-    ? (receta.padecimientos as { nombre: string }[]).map((p) => p.nombre)
-    : [];
+  const agrupados = agruparPadecimientos(
+    receta.padecimientos as { nombre: string; grupo?: "prioridad" | "tendencia" | null }[] | null
+  );
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -59,8 +60,25 @@ export default async function RecetaDetallePage({
             <ShoppingCart className="w-3.5 h-3.5" /> Mi mandado
           </Link>
         </div>
-        {padecimientosNombres.length > 0 && (
-          <p className="text-sm text-slate-500 mb-4">{padecimientosNombres.join(", ")}</p>
+        {agrupados.tieneGrupos ? (
+          <div className="mb-4 space-y-0.5">
+            {agrupados.prioridad.length > 0 && (
+              <p className="text-sm text-slate-600">
+                <span className="font-semibold">Prioridad:</span>{" "}
+                {agrupados.prioridad.join(", ")}
+              </p>
+            )}
+            {agrupados.tendencia.length > 0 && (
+              <p className="text-sm text-slate-500">
+                <span className="font-semibold">Tendencia:</span>{" "}
+                {agrupados.tendencia.join(", ")}
+              </p>
+            )}
+          </div>
+        ) : (
+          agrupados.plano.length > 0 && (
+            <p className="text-sm text-slate-500 mb-4">{agrupados.plano.join(", ")}</p>
+          )
         )}
         <PlanCalendario
           fechaInicio={receta.fecha_inicio_dieta as string}

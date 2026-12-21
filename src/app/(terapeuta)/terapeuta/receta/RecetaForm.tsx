@@ -333,16 +333,30 @@ const MAPA_NUTRIENTES: { claves: string[]; nombre: string }[] = [
 interface ResultadoAnalisis {
   estaturaCm: string | null;
   pesoKg: string | null;
-  padecimientosDetectados: string[]; // nombres
-  nutrientesDetectados: string[]; // nombres
+  // El informe trae dos secciones: "Acerca de lo oculto" (lo que ya se ve
+  // como problema, osea PRIORIDAD) y "Acerca de los problemas de salud"
+  // (tendencias a futuro, osea TENDENCIA). Se detectan por separado para
+  // poder marcar cada padecimiento en su grupo correcto.
+  padecimientosPrioridad: string[]; // nombres
+  padecimientosTendencia: string[]; // nombres
+  nutrientesDetectados: string[]; // nombres (no se separa por grupo)
   lineasFueraDeRango: number;
 }
+
+// Encabezados que marcan el inicio de cada sección del informe. Se busca
+// por coincidencia parcial (sin acentos, insensible a mayúsculas) porque el
+// texto exacto que sigue al encabezado puede variar un poco según cómo lo
+// exporte el programa del escáner (ej. "problemas probablemente" o
+// "tendencias sub" pueden venir pegados o en el siguiente renglón).
+const ENCABEZADO_PRIORIDAD = "acerca de lo oculto";
+const ENCABEZADO_TENDENCIA = "acerca de los problemas de salud";
 
 function analizarInformeEscaner(texto: string): ResultadoAnalisis {
   const resultado: ResultadoAnalisis = {
     estaturaCm: null,
     pesoKg: null,
-    padecimientosDetectados: [],
+    padecimientosPrioridad: [],
+    padecimientosTendencia: [],
     nutrientesDetectados: [],
     lineasFueraDeRango: 0,
   };
@@ -359,14 +373,31 @@ function analizarInformeEscaner(texto: string): ResultadoAnalisis {
     resultado.pesoKg = matchComplexion[2].replace(",", ".");
   }
 
-  const padecimientosSet = new Set<string>();
+  const padecimientosPrioridadSet = new Set<string>();
+  const padecimientosTendenciaSet = new Set<string>();
   const nutrientesSet = new Set<string>();
 
   const filaRegex = /^(.+?)\s+(\d+[.,]\d+)\s*-\s*(\d+[.,]\d+)\s+(\d+[.,]\d+)\s*$/;
 
+  // Antes de ver cualquier encabezado de sección, si ya viene una fila con
+  // datos se trata como "tendencia" por default (mismo criterio que se usa
+  // al mostrarlo al paciente cuando no se sabe el grupo).
+  let seccionActual: "prioridad" | "tendencia" = "tendencia";
+
   for (const lineaCruda of texto.split("\n")) {
     const linea = lineaCruda.trim();
     if (!linea) continue;
+
+    const lineaNorm = quitarAcentos(linea);
+    if (lineaNorm.includes(ENCABEZADO_PRIORIDAD)) {
+      seccionActual = "prioridad";
+      continue;
+    }
+    if (lineaNorm.includes(ENCABEZADO_TENDENCIA)) {
+      seccionActual = "tendencia";
+      continue;
+    }
+
     const m = linea.match(filaRegex);
     if (!m) continue;
 
@@ -381,11 +412,13 @@ function analizarInformeEscaner(texto: string): ResultadoAnalisis {
     resultado.lineasFueraDeRango += 1;
 
     const etiquetaNorm = quitarAcentos(etiqueta);
+    const padecimientosSetDeLaSeccion =
+      seccionActual === "prioridad" ? padecimientosPrioridadSet : padecimientosTendenciaSet;
 
     for (const entrada of MAPA_PADECIMIENTOS) {
       if (entrada.soloSexo && sexo && entrada.soloSexo !== sexo) continue;
       if (entrada.claves.some((clave) => etiquetaNorm.includes(clave))) {
-        padecimientosSet.add(entrada.nombre);
+        padecimientosSetDeLaSeccion.add(entrada.nombre);
       }
     }
     for (const entrada of MAPA_NUTRIENTES) {
@@ -395,7 +428,14 @@ function analizarInformeEscaner(texto: string): ResultadoAnalisis {
     }
   }
 
-  resultado.padecimientosDetectados = Array.from(padecimientosSet);
+  // Si un padecimiento salió detectado en ambas secciones, se queda solo
+  // como prioridad (es lo más alto que se detectó para ese padecimiento).
+  for (const nombre of padecimientosPrioridadSet) {
+    padecimientosTendenciaSet.delete(nombre);
+  }
+
+  resultado.padecimientosPrioridad = Array.from(padecimientosPrioridadSet);
+  resultado.padecimientosTendencia = Array.from(padecimientosTendenciaSet);
   resultado.nutrientesDetectados = Array.from(nutrientesSet);
   return resultado;
 }
@@ -437,7 +477,12 @@ export function RecetaForm({
   const [nivelActividad, setNivelActividad] = useState<
     "sedentario" | "ligero" | "moderado" | "activo" | "muy_activo"
   >("sedentario");
-  const [padecimientosSel, setPadecimientosSel] = useState<Set<string>>(new Set());
+  const [padecimientosPrioridadSel, setPadecimientosPrioridadSel] = useState<Set<string>>(
+    new Set()
+  );
+  const [padecimientosTendenciaSel, setPadecimientosTendenciaSel] = useState<Set<string>>(
+    new Set()
+  );
   const [padecimientoNuevo, setPadecimientoNuevo] = useState("");
   const [nutrientesSel, setNutrientesSel] = useState<Set<string>>(new Set());
   const [productosNecesarios, setProductosNecesarios] = useState("");
@@ -450,7 +495,8 @@ export function RecetaForm({
   const [mostrarPegarInforme, setMostrarPegarInforme] = useState(false);
   const [textoInforme, setTextoInforme] = useState("");
   const [resumenAnalisis, setResumenAnalisis] = useState<{
-    padecimientos: string[];
+    padecimientosPrioridad: string[];
+    padecimientosTendencia: string[];
     nutrientes: string[];
     sinCoincidencias: number;
   } | null>(null);
@@ -464,12 +510,20 @@ export function RecetaForm({
     if (resultado.estaturaCm) setEstaturaCm(resultado.estaturaCm);
     if (resultado.pesoKg) setPesoKg(resultado.pesoKg);
 
-    const nuevosPadecimientos = new Set(padecimientosSel);
-    for (const nombre of resultado.padecimientosDetectados) {
+    const nuevosPrioridad = new Set(padecimientosPrioridadSel);
+    for (const nombre of resultado.padecimientosPrioridad) {
       const encontrado = padecimientos.find((p) => p.nombre === nombre);
-      if (encontrado) nuevosPadecimientos.add(encontrado.id);
+      if (encontrado) nuevosPrioridad.add(encontrado.id);
     }
-    setPadecimientosSel(nuevosPadecimientos);
+    setPadecimientosPrioridadSel(nuevosPrioridad);
+
+    const nuevosTendencia = new Set(padecimientosTendenciaSel);
+    for (const nombre of resultado.padecimientosTendencia) {
+      const encontrado = padecimientos.find((p) => p.nombre === nombre);
+      // Si ya quedó marcado como prioridad, no lo duplicamos en tendencia.
+      if (encontrado && !nuevosPrioridad.has(encontrado.id)) nuevosTendencia.add(encontrado.id);
+    }
+    setPadecimientosTendenciaSel(nuevosTendencia);
 
     const nuevosNutrientes = new Set(nutrientesSel);
     for (const nombre of resultado.nutrientesDetectados) {
@@ -479,11 +533,13 @@ export function RecetaForm({
     setNutrientesSel(nuevosNutrientes);
 
     setResumenAnalisis({
-      padecimientos: resultado.padecimientosDetectados,
+      padecimientosPrioridad: resultado.padecimientosPrioridad,
+      padecimientosTendencia: resultado.padecimientosTendencia,
       nutrientes: resultado.nutrientesDetectados,
       sinCoincidencias:
         resultado.lineasFueraDeRango -
-        resultado.padecimientosDetectados.length -
+        resultado.padecimientosPrioridad.length -
+        resultado.padecimientosTendencia.length -
         resultado.nutrientesDetectados.length,
     });
   }
@@ -582,7 +638,12 @@ export function RecetaForm({
       setErrorMsg("Selecciona un paciente de la lista de búsqueda.");
       return;
     }
-    if (padecimientosSel.size === 0 && nutrientesSel.size === 0 && !padecimientoNuevo.trim()) {
+    if (
+      padecimientosPrioridadSel.size === 0 &&
+      padecimientosTendenciaSel.size === 0 &&
+      nutrientesSel.size === 0 &&
+      !padecimientoNuevo.trim()
+    ) {
       setErrorMsg("Marca al menos un padecimiento o una deficiencia de nutriente.");
       return;
     }
@@ -602,8 +663,14 @@ export function RecetaForm({
           objetivo_peso: objetivoPeso,
           nivel_actividad: nivelActividad,
           padecimientos: padecimientos
-            .filter((p) => padecimientosSel.has(p.id))
-            .map((p) => ({ id: p.id, nombre: p.nombre })),
+            .filter((p) => padecimientosPrioridadSel.has(p.id) || padecimientosTendenciaSel.has(p.id))
+            .map((p) => ({
+              id: p.id,
+              nombre: p.nombre,
+              grupo: padecimientosPrioridadSel.has(p.id)
+                ? ("prioridad" as const)
+                : ("tendencia" as const),
+            })),
           padecimiento_nuevo_nombre: padecimientoNuevo.trim() || null,
           nutrientes: nutrientes
             .filter((n) => nutrientesSel.has(n.id))
@@ -797,10 +864,16 @@ export function RecetaForm({
                 <p className="font-medium text-blue-800">
                   Listo. Revisa y ajusta lo que marqué abajo:
                 </p>
-                {resumenAnalisis.padecimientos.length > 0 && (
+                {resumenAnalisis.padecimientosPrioridad.length > 0 && (
                   <p className="mt-1">
-                    <span className="font-medium">Padecimientos marcados:</span>{" "}
-                    {resumenAnalisis.padecimientos.join(", ")}
+                    <span className="font-medium">Prioridad:</span>{" "}
+                    {resumenAnalisis.padecimientosPrioridad.join(", ")}
+                  </p>
+                )}
+                {resumenAnalisis.padecimientosTendencia.length > 0 && (
+                  <p className="mt-1">
+                    <span className="font-medium">Tendencia:</span>{" "}
+                    {resumenAnalisis.padecimientosTendencia.join(", ")}
                   </p>
                 )}
                 {resumenAnalisis.nutrientes.length > 0 && (
@@ -809,7 +882,8 @@ export function RecetaForm({
                     {resumenAnalisis.nutrientes.join(", ")}
                   </p>
                 )}
-                {resumenAnalisis.padecimientos.length === 0 &&
+                {resumenAnalisis.padecimientosPrioridad.length === 0 &&
+                  resumenAnalisis.padecimientosTendencia.length === 0 &&
                   resumenAnalisis.nutrientes.length === 0 && (
                     <p className="mt-1 text-amber-700">
                       No encontré coincidencias claras con nuestro catálogo. Marca los
@@ -897,17 +971,58 @@ export function RecetaForm({
 
       <div>
         <label className="block text-sm font-medium mb-2">Padecimientos</label>
-        <div className="grid grid-cols-2 gap-2">
-          {padecimientos.map((p) => (
-            <label key={p.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={padecimientosSel.has(p.id)}
-                onChange={() => toggle(padecimientosSel, p.id, setPadecimientosSel)}
-              />
-              {p.nombre}
-            </label>
-          ))}
+        <p className="text-xs text-gray-500 mb-2">
+          Marca cada padecimiento en la columna que le corresponda: <strong>Prioridad</strong> es
+          lo que ya se ve como problema hoy (&quot;Acerca de lo oculto&quot; en el informe del
+          escáner), <strong>Tendencia</strong> es lo que va para allá a futuro (&quot;Acerca de los
+          problemas de salud&quot;). Si pegas el informe arriba, el sistema ya los marca solo.
+        </p>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <p className="text-xs font-semibold text-green-700 uppercase tracking-wide mb-1.5">
+              Prioridad
+            </p>
+            <div className="space-y-1.5">
+              {padecimientos.map((p) => (
+                <label key={p.id} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={padecimientosPrioridadSel.has(p.id)}
+                    onChange={() => {
+                      toggle(padecimientosPrioridadSel, p.id, setPadecimientosPrioridadSel);
+                      // Un padecimiento no puede estar en los dos grupos a la vez.
+                      if (!padecimientosPrioridadSel.has(p.id) && padecimientosTendenciaSel.has(p.id)) {
+                        toggle(padecimientosTendenciaSel, p.id, setPadecimientosTendenciaSel);
+                      }
+                    }}
+                  />
+                  {p.nombre}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-amber-700 uppercase tracking-wide mb-1.5">
+              Tendencia
+            </p>
+            <div className="space-y-1.5">
+              {padecimientos.map((p) => (
+                <label key={p.id} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={padecimientosTendenciaSel.has(p.id)}
+                    onChange={() => {
+                      toggle(padecimientosTendenciaSel, p.id, setPadecimientosTendenciaSel);
+                      if (!padecimientosTendenciaSel.has(p.id) && padecimientosPrioridadSel.has(p.id)) {
+                        toggle(padecimientosPrioridadSel, p.id, setPadecimientosPrioridadSel);
+                      }
+                    }}
+                  />
+                  {p.nombre}
+                </label>
+              ))}
+            </div>
+          </div>
         </div>
         <div className="mt-3">
           <label className="block text-xs text-gray-500 mb-1">

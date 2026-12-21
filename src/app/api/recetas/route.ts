@@ -6,6 +6,7 @@ import { generarPlanComidas } from "@/lib/dieta/generar-plan";
 interface SeleccionSimple {
   id: string;
   nombre: string;
+  grupo?: "prioridad" | "tendencia";
 }
 
 // Padecimiento "En General": alimentos basicos y seguros que sirven de
@@ -100,7 +101,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    padecimientosFinal = [...padecimientosFinal, padecimientoNuevo];
+    // Un padecimiento escrito a mano (no viene del informe del escáner, no
+    // trae grupo propio) se clasifica como "tendencia" por default -- el
+    // master puede reclasificarlo despues si hace falta.
+    padecimientosFinal = [...padecimientosFinal, { ...padecimientoNuevo, grupo: "tendencia" }];
   }
 
   const { data, error: dbErr } = await admin
