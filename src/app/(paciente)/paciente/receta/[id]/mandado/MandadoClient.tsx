@@ -116,7 +116,7 @@ export function MandadoClient({
   const hayEstimados = actual.productos.some((p) => p.estimadoPorPlatillo);
 
   return (
-    <div className={seleccionados.size > 0 ? "pb-20" : undefined}>
+    <div className={seleccionados.size > 0 ? "pb-40" : undefined}>
       <div className="flex gap-2 mb-5">
         {PERIODOS.map((p) => (
           <button
@@ -363,7 +363,7 @@ export function MandadoClient({
       )}
 
       {recetaId && seleccionados.size > 0 && (
-        <div className="fixed bottom-4 left-4 right-4 z-40 flex justify-center">
+        <div className="fixed bottom-24 left-4 right-4 z-50 flex justify-center">
           <div className="bg-white border border-emerald-200 shadow-lg rounded-2xl px-4 py-3 flex items-center gap-3 w-full max-w-md">
             <span className="text-sm text-slate-700 flex-1">
               {seleccionados.size} producto{seleccionados.size === 1 ? "" : "s"} en el carrito
