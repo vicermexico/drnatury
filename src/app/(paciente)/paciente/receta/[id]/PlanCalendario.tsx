@@ -120,6 +120,27 @@ function equivalenciaPractica(
   return `≈ ${piezas} ${nombre}${piezas === 1 ? "" : "s"}`;
 }
 
+// Quita del texto de ingredientes las palabras que son solo "como cortarlo"
+// (picado, rallado, en trozos...), para que "Lo que puedes consumir" diga
+// nada mas el ingrediente y su cantidad -- el como prepararlo/cortarlo ya
+// se explica aparte en "Receta recomendada". Solo se quitan palabras que
+// describen una forma de cortar, nunca el ingrediente en si.
+const PALABRAS_DE_CORTE =
+  /\b(picad[oa]s?|rallad[oa]s?|machacad[oa]s?|en\s+trozos?|en\s+rodajas?|en\s+cubos?|en\s+bastones?)\b/gi;
+
+function paraConsumo(textoIngredientes: string): string {
+  return textoIngredientes
+    .split(",")
+    .map((clausula) =>
+      clausula
+        .replace(PALABRAS_DE_CORTE, "")
+        .replace(/\s{2,}/g, " ")
+        .trim()
+    )
+    .filter(Boolean)
+    .join(", ");
+}
+
 export function PlanCalendario({
   fechaInicio,
   comidas,
@@ -315,13 +336,13 @@ export function PlanCalendario({
                   {tieneProducto ? (
                     c.producto_preparacion ? (
                       <div>
-                        {(c.cantidad_texto ?? c.producto_ingredientes) && (
+                        {c.producto_ingredientes && (
                           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 mb-2">
                             <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 uppercase tracking-wide mb-1">
                               <Leaf className="w-3.5 h-3.5" /> Lo que puedes consumir
                             </p>
                             <p className="text-sm text-emerald-900">
-                              {c.cantidad_texto ?? c.producto_ingredientes}
+                              {paraConsumo(c.producto_ingredientes)}
                             </p>
                           </div>
                         )}
