@@ -1,6 +1,11 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { calcularMandado, type ComidaParaMandado, type ProductoCompraCatalogo } from "@/lib/dieta/mandado-calculo";
+import {
+  calcularMandado,
+  type ComidaParaMandado,
+  type ComprasVigentes,
+  type ProductoCompraCatalogo,
+} from "@/lib/dieta/mandado-calculo";
 
 // Helpers compartidos para que el staff (terapeuta/master) pueda ver la
 // receta y el mandado de CUALQUIER paciente desde el panel de pacientes
@@ -113,7 +118,7 @@ export async function getMandadoParaStaff(recetaId: string, patientId: string) {
   const { data: catalogoRaw } = await admin
     .from("productos_compra")
     .select(
-      "id, palabra_clave, nombre_generico, marca_sugerida, tienda_sugerida, presentacion, costo_estimado_mxn, categoria, imagen_url, gramos_por_presentacion, gramos_por_pieza, nombre_pieza, precios_tienda"
+      "id, palabra_clave, nombre_generico, marca_sugerida, tienda_sugerida, presentacion, costo_estimado_mxn, categoria, imagen_url, gramos_por_presentacion, gramos_por_pieza, nombre_pieza, precios_tienda, es_empacado, presentaciones"
     )
     .eq("activo", true);
 
@@ -121,7 +126,19 @@ export async function getMandadoParaStaff(recetaId: string, patientId: string) {
     ...p,
     costo_estimado_mxn: Number(p.costo_estimado_mxn),
     precios_tienda: (p.precios_tienda as Record<string, number> | null) ?? null,
+    presentaciones:
+      (p.presentaciones as { gramos: number; precio: number; nombre: string }[] | null) ?? null,
   }));
+
+  const { data: comprasRaw } = await admin
+    .from("compras_mandado")
+    .select("palabra_clave, cubre_hasta")
+    .eq("patient_id", patientId)
+    .gte("cubre_hasta", hoyISO());
+
+  const comprasVigentes: ComprasVigentes = new Map(
+    (comprasRaw ?? []).map((c) => [c.palabra_clave, { cubreHasta: c.cubre_hasta as string }])
+  );
 
   const comidas: ComidaParaMandado[] = (comidasRaw ?? []).map((c) => {
     const producto = Array.isArray(c.productos_dieta) ? c.productos_dieta[0] : c.productos_dieta;
@@ -148,15 +165,21 @@ export async function getMandadoParaStaff(recetaId: string, patientId: string) {
   return {
     semana: calcularMandado(
       comidas.filter((c) => c.fecha >= inicioVentana && c.fecha < sumarDias(inicioVentana, 7)),
-      catalogo
+      catalogo,
+      7,
+      comprasVigentes
     ),
     quincena: calcularMandado(
       comidas.filter((c) => c.fecha >= inicioVentana && c.fecha < sumarDias(inicioVentana, 15)),
-      catalogo
+      catalogo,
+      15,
+      comprasVigentes
     ),
     mes: calcularMandado(
       comidas.filter((c) => c.fecha >= inicioVentana && c.fecha < sumarDias(inicioVentana, 30)),
-      catalogo
+      catalogo,
+      30,
+      comprasVigentes
     ),
   };
 }

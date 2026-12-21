@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import { X, Store, Sparkles } from "lucide-react";
-import type { MandadoCalculado } from "@/lib/dieta/mandado-calculo";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { X, Store, Sparkles, Package, Check } from "lucide-react";
+import type { MandadoCalculado, ProductoMandadoCalculado } from "@/lib/dieta/mandado-calculo";
 import { TIENDAS } from "@/lib/dieta/mandado-calculo";
 import { iconoIlustrativo, COLOR_POR_CATEGORIA } from "@/lib/dieta/mandado-iconos";
 
@@ -40,13 +41,49 @@ function moneda(n: number) {
   return `$${n.toLocaleString("es-MX", { maximumFractionDigits: 0 })}`;
 }
 
-export function MandadoClient({ datos }: { datos: Record<PeriodoKey, MandadoCalculado> }) {
+function formatFecha(iso: string) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("es-MX", { day: "numeric", month: "long" });
+}
+
+export function MandadoClient({
+  datos,
+  recetaId,
+}: {
+  datos: Record<PeriodoKey, MandadoCalculado>;
+  // Se usa para registrar "ya lo compré" (POST /api/mandado/compras).
+  // Si no se manda (compatibilidad), el botón no aparece.
+  recetaId?: string;
+}) {
+  const router = useRouter();
   const [periodo, setPeriodo] = useState<PeriodoKey>("semana");
   const [imagenAmpliada, setImagenAmpliada] = useState<{ url: string; nombre: string } | null>(
     null
   );
+  const [isPending, startTransition] = useTransition();
+  const [comprando, setComprando] = useState<string | null>(null);
 
   const actual = datos[periodo];
+
+  function marcarComprado(p: ProductoMandadoCalculado) {
+    if (!recetaId) return;
+    setComprando(p.palabra_clave);
+    startTransition(async () => {
+      await fetch("/api/mandado/compras", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          receta_id: recetaId,
+          palabra_clave: p.palabra_clave,
+          dias_cobertura: p.diasCobertura,
+          gramos_comprados: p.totalGramos,
+          costo: p.costoTotal,
+        }),
+      });
+      setComprando(null);
+      router.refresh();
+    });
+  }
 
   const porCategoria = new Map<string, typeof actual.productos>();
   for (const p of actual.productos) {
@@ -74,10 +111,37 @@ export function MandadoClient({ datos }: { datos: Record<PeriodoKey, MandadoCalc
         ))}
       </div>
 
-      {actual.productos.length === 0 ? (
+      {actual.productos.length === 0 && actual.cubiertos.length === 0 ? (
         <p className="text-sm text-slate-500">
           Todavía no hay suficiente plan generado para calcular tu mandado de este periodo.
         </p>
+      ) : actual.productos.length === 0 ? (
+        <>
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-center mb-4">
+            <Check className="w-6 h-6 text-emerald-600 mx-auto mb-1.5" />
+            <p className="text-sm font-medium text-emerald-800">
+              Ya tienes todo lo que necesitas para este periodo.
+            </p>
+          </div>
+          <div className="space-y-2">
+            {actual.cubiertos.map((p) => (
+              <div
+                key={p.id}
+                className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-3 flex items-center gap-3"
+              >
+                <div className="w-9 h-9 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
+                  <Check className="w-4 h-4 text-emerald-600" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium text-slate-700">{p.nombre_generico}</p>
+                  <p className="text-xs text-emerald-700">
+                    Ya lo compraste · te alcanza hasta el {formatFecha(p.cubreHasta!)}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
       ) : (
         <>
           <div className="rounded-2xl border border-slate-200 bg-white shadow-sm mb-4 overflow-hidden">
@@ -191,14 +255,35 @@ export function MandadoClient({ datos }: { datos: Record<PeriodoKey, MandadoCalc
                         <div className="flex-1 min-w-0">
                           <p className="font-medium text-sm text-slate-800">{p.nombre_generico}</p>
                           <p className="text-xs text-slate-500">
-                            {p.cantidadDisplay}
+                            Necesitas {p.cantidadDisplay}
                             {p.estimadoPorPlatillo && (
                               <span className="text-slate-400"> · estimado</span>
                             )}
                           </p>
-                          <p className="text-xs text-slate-400">
-                            {p.marca_sugerida} · {p.tienda_sugerida}
-                          </p>
+                          {p.paqueteDisplay ? (
+                            <p className="text-xs text-emerald-700 font-medium flex items-center gap-1 mt-0.5">
+                              <Package className="w-3 h-3" /> {p.paqueteDisplay}
+                              {p.diasCobertura && (
+                                <span className="text-slate-400 font-normal">
+                                  · te alcanza ≈ {p.diasCobertura} días
+                                </span>
+                              )}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-slate-400">
+                              {p.marca_sugerida} · {p.tienda_sugerida}
+                            </p>
+                          )}
+                          {recetaId && p.es_empacado && (
+                            <button
+                              onClick={() => marcarComprado(p)}
+                              disabled={isPending && comprando === p.palabra_clave}
+                              className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-1 hover:bg-emerald-100 transition disabled:opacity-50"
+                            >
+                              <Check className="w-3 h-3" />
+                              {isPending && comprando === p.palabra_clave ? "Guardando…" : "Ya lo compré"}
+                            </button>
+                          )}
                         </div>
                         <span className="text-sm font-medium text-slate-700 shrink-0">
                           {moneda(p.costoTotal)}
@@ -210,6 +295,32 @@ export function MandadoClient({ datos }: { datos: Record<PeriodoKey, MandadoCalc
               </div>
             ))}
           </div>
+
+          {actual.cubiertos.length > 0 && (
+            <div className="mt-6">
+              <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">
+                Ya tienes esto
+              </h2>
+              <div className="space-y-2">
+                {actual.cubiertos.map((p) => (
+                  <div
+                    key={p.id}
+                    className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-3 flex items-center gap-3"
+                  >
+                    <div className="w-9 h-9 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
+                      <Check className="w-4 h-4 text-emerald-600" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-700">{p.nombre_generico}</p>
+                      <p className="text-xs text-emerald-700">
+                        Ya lo compraste · te alcanza hasta el {formatFecha(p.cubreHasta!)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <p className="text-xs text-slate-400 mt-6">
             Los costos y precios por tienda son aproximados (pueden variar por región y fecha).

@@ -36,7 +36,7 @@ export default async function MasterMandadoPage({
           Lo que necesita comprar el paciente según su plan, con marca, tienda y costo sugeridos.
         </p>
 
-        <MandadoClient datos={datos} />
+        <MandadoClient datos={datos} recetaId={recetaId} />
       </div>
     </div>
   );
