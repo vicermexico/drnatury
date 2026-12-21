@@ -321,6 +321,11 @@ export function calcularMandado(
         const precioBase = p.precios_tienda?.[tienda] ?? redondear(p.costo_estimado_mxn * multiplicador);
         costoPorTienda[tienda] = redondear(factor * precioBase);
       }
+
+      // Aqui se compra exactamente el gramaje que se necesita (no hay
+      // paquete de por medio), asi que si el paciente marca "ya lo
+      // compré" le alcanza justo para esta ventana que esta viendo.
+      diasCobertura = diasVentana;
     }
 
     if (p.gramos_por_pieza && p.gramos_por_pieza > 0) {

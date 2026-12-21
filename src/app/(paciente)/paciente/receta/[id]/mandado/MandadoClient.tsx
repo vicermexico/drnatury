@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { X, Store, Sparkles, Package, Check } from "lucide-react";
-import type { MandadoCalculado, ProductoMandadoCalculado } from "@/lib/dieta/mandado-calculo";
+import type { MandadoCalculado } from "@/lib/dieta/mandado-calculo";
 import { TIENDAS } from "@/lib/dieta/mandado-calculo";
 import { iconoIlustrativo, COLOR_POR_CATEGORIA } from "@/lib/dieta/mandado-iconos";
 
@@ -61,26 +61,48 @@ export function MandadoClient({
     null
   );
   const [isPending, startTransition] = useTransition();
-  const [comprando, setComprando] = useState<string | null>(null);
+  // Productos que el paciente ya fue marcando mientras hace el súper (ej.
+  // "ya lo eché al carrito"). Es solo un estado local de esta pantalla --
+  // no se guarda nada hasta que le dé al botón "Ya lo compré", que es
+  // cuando se manda a /api/mandado/compras todo lo marcado de un jalón.
+  const [seleccionados, setSeleccionados] = useState<Set<string>>(new Set());
 
   const actual = datos[periodo];
 
-  function marcarComprado(p: ProductoMandadoCalculado) {
-    if (!recetaId) return;
-    setComprando(p.palabra_clave);
+  function cambiarPeriodo(p: PeriodoKey) {
+    setPeriodo(p);
+    setSeleccionados(new Set());
+  }
+
+  function toggleSeleccion(palabraClave: string) {
+    setSeleccionados((prev) => {
+      const siguiente = new Set(prev);
+      if (siguiente.has(palabraClave)) siguiente.delete(palabraClave);
+      else siguiente.add(palabraClave);
+      return siguiente;
+    });
+  }
+
+  function marcarSeleccionadosComoComprados() {
+    if (!recetaId || seleccionados.size === 0) return;
+    const paraMarcar = actual.productos.filter((p) => seleccionados.has(p.palabra_clave));
     startTransition(async () => {
-      await fetch("/api/mandado/compras", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          receta_id: recetaId,
-          palabra_clave: p.palabra_clave,
-          dias_cobertura: p.diasCobertura,
-          gramos_comprados: p.totalGramos,
-          costo: p.costoTotal,
-        }),
-      });
-      setComprando(null);
+      await Promise.all(
+        paraMarcar.map((p) =>
+          fetch("/api/mandado/compras", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              receta_id: recetaId,
+              palabra_clave: p.palabra_clave,
+              dias_cobertura: p.diasCobertura ?? 7,
+              gramos_comprados: p.totalGramos,
+              costo: p.costoTotal,
+            }),
+          })
+        )
+      );
+      setSeleccionados(new Set());
       router.refresh();
     });
   }
@@ -94,12 +116,12 @@ export function MandadoClient({
   const hayEstimados = actual.productos.some((p) => p.estimadoPorPlatillo);
 
   return (
-    <div>
+    <div className={seleccionados.size > 0 ? "pb-20" : undefined}>
       <div className="flex gap-2 mb-5">
         {PERIODOS.map((p) => (
           <button
             key={p.key}
-            onClick={() => setPeriodo(p.key)}
+            onClick={() => cambiarPeriodo(p.key)}
             className={`flex-1 rounded-full py-2 text-sm font-medium transition-colors ${
               periodo === p.key
                 ? "bg-emerald-600 text-white shadow-sm"
@@ -229,6 +251,26 @@ export function MandadoClient({
                         key={p.id}
                         className="rounded-xl border border-slate-200 bg-white p-3 flex items-center gap-3 shadow-sm"
                       >
+                        {recetaId && (
+                          <button
+                            type="button"
+                            onClick={() => toggleSeleccion(p.palabra_clave)}
+                            aria-label={
+                              seleccionados.has(p.palabra_clave)
+                                ? "Quitar del carrito"
+                                : "Marcar como ya en el carrito"
+                            }
+                            className={`w-6 h-6 rounded-md border-2 flex items-center justify-center shrink-0 transition ${
+                              seleccionados.has(p.palabra_clave)
+                                ? "bg-emerald-600 border-emerald-600"
+                                : "border-slate-300 bg-white"
+                            }`}
+                          >
+                            {seleccionados.has(p.palabra_clave) && (
+                              <Check className="w-4 h-4 text-white" />
+                            )}
+                          </button>
+                        )}
                         {p.imagen_url ? (
                           <button
                             onClick={() =>
@@ -274,16 +316,6 @@ export function MandadoClient({
                               {p.marca_sugerida} · {p.tienda_sugerida}
                             </p>
                           )}
-                          {recetaId && p.es_empacado && (
-                            <button
-                              onClick={() => marcarComprado(p)}
-                              disabled={isPending && comprando === p.palabra_clave}
-                              className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-1 hover:bg-emerald-100 transition disabled:opacity-50"
-                            >
-                              <Check className="w-3 h-3" />
-                              {isPending && comprando === p.palabra_clave ? "Guardando…" : "Ya lo compré"}
-                            </button>
-                          )}
                         </div>
                         <span className="text-sm font-medium text-slate-700 shrink-0">
                           {moneda(p.costoTotal)}
@@ -328,6 +360,24 @@ export function MandadoClient({
               " Las cantidades de ingredientes dentro de platillos combinados son un estimado, no una medida exacta."}
           </p>
         </>
+      )}
+
+      {recetaId && seleccionados.size > 0 && (
+        <div className="fixed bottom-4 left-4 right-4 z-40 flex justify-center">
+          <div className="bg-white border border-emerald-200 shadow-lg rounded-2xl px-4 py-3 flex items-center gap-3 w-full max-w-md">
+            <span className="text-sm text-slate-700 flex-1">
+              {seleccionados.size} producto{seleccionados.size === 1 ? "" : "s"} en el carrito
+            </span>
+            <button
+              onClick={marcarSeleccionadosComoComprados}
+              disabled={isPending}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-white bg-emerald-600 rounded-full px-4 py-2 hover:bg-emerald-700 transition disabled:opacity-50 shrink-0"
+            >
+              <Check className="w-4 h-4" />
+              {isPending ? "Guardando…" : "Ya lo compré"}
+            </button>
+          </div>
+        </div>
       )}
 
       {imagenAmpliada && (
