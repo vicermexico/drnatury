@@ -319,15 +319,19 @@ export function PlanCalendario({
                           {c.producto_nombre}
                         </p>
                         {c.producto_ingredientes && (
-                          <p className="text-sm text-slate-600 mb-2">
-                            <span className="font-medium text-slate-700">Ingredientes: </span>
-                            {c.producto_ingredientes}
-                          </p>
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 mb-2">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 uppercase tracking-wide mb-1">
+                              <Leaf className="w-3.5 h-3.5" /> Lo que puedes consumir
+                            </p>
+                            <p className="text-sm text-emerald-900">{c.producto_ingredientes}</p>
+                          </div>
                         )}
-                        <p className="text-sm text-slate-600">
-                          <span className="font-medium text-slate-700">Preparación: </span>
-                          {c.producto_preparacion}
-                        </p>
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                          <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 uppercase tracking-wide mb-1">
+                            <UtensilsCrossed className="w-3.5 h-3.5" /> Receta recomendada
+                          </p>
+                          <p className="text-sm text-amber-900">{c.producto_preparacion}</p>
+                        </div>
                         {c.cantidad_texto && (
                           <p className="text-xs text-slate-400 mt-2">{c.cantidad_texto}</p>
                         )}
