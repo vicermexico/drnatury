@@ -34,6 +34,12 @@ const MULTIPLICADOR_TIENDA_POR_CATEGORIA: Record<string, Record<Tienda, number>>
   otro: { "Bodega Aurrera": 0.9, Walmart: 1.0, Soriana: 1.02, HEB: 1.05 },
 };
 
+export interface PresentacionCompra {
+  gramos: number;
+  precio: number;
+  nombre: string;
+}
+
 export interface ProductoCompraCatalogo {
   id: string;
   palabra_clave: string;
@@ -48,6 +54,60 @@ export interface ProductoCompraCatalogo {
   gramos_por_pieza: number | null;
   nombre_pieza: string | null;
   precios_tienda: Record<string, number> | null;
+  // true = se vende en paquetes de tamaño fijo (hay que comprar el
+  // paquete completo, ej. queso, yogurt, latas). false (default para
+  // catalogo viejo sin este campo) = se vende suelto/por peso (fruta,
+  // verdura, carne de mostrador) y se sigue calculando por gramos exactos.
+  es_empacado?: boolean;
+  // Tamaños de paquete reales disponibles (de soriana.com). Si es null o
+  // vacio, se usa gramos_por_presentacion/costo_estimado_mxn como unica
+  // presentacion.
+  presentaciones?: PresentacionCompra[] | null;
+}
+
+interface PaqueteElegido {
+  costoTotal: number;
+  gramosComprados: number;
+  etiqueta: string;
+}
+
+// Dado cuanto se necesita (en gramos) y las presentaciones reales
+// disponibles, elige cuantos paquetes completos comprar -- nunca una
+// fraccion de paquete, porque en la tienda no se puede comprar eso. Prueba
+// cada tamaño por separado (comprando N de ese mismo tamaño, redondeado
+// hacia arriba) y se queda con la combinacion mas barata.
+function elegirPaquete(gramosNecesarios: number, producto: ProductoCompraCatalogo): PaqueteElegido {
+  const opciones: PresentacionCompra[] =
+    producto.presentaciones && producto.presentaciones.length > 0
+      ? producto.presentaciones
+      : [
+          {
+            gramos: producto.gramos_por_presentacion ?? 1000,
+            precio: producto.costo_estimado_mxn,
+            nombre: producto.presentacion ?? producto.nombre_generico,
+          },
+        ];
+
+  let mejor: PaqueteElegido | null = null;
+  for (const opt of opciones) {
+    if (!opt.gramos || opt.gramos <= 0) continue;
+    const cantidad = Math.max(1, Math.ceil(gramosNecesarios / opt.gramos));
+    const costoTotal = redondear(cantidad * opt.precio);
+    const gramosComprados = cantidad * opt.gramos;
+    const etiqueta = cantidad > 1 ? `${cantidad} × ${opt.nombre}` : opt.nombre;
+    if (!mejor || costoTotal < mejor.costoTotal) {
+      mejor = { costoTotal, gramosComprados, etiqueta };
+    }
+  }
+  // No deberia pasar (siempre hay al menos la presentacion de respaldo),
+  // pero por si acaso no truena si el catalogo viene mal cargado.
+  return (
+    mejor ?? {
+      costoTotal: producto.costo_estimado_mxn,
+      gramosComprados: producto.gramos_por_presentacion ?? gramosNecesarios,
+      etiqueta: producto.nombre_generico,
+    }
+  );
 }
 
 export interface ComidaParaMandado {
@@ -70,6 +130,17 @@ export interface ProductoMandadoCalculado extends ProductoCompraCatalogo {
   costoTotal: number;
   costoPorTienda: Record<string, number>;
   estimadoPorPlatillo: boolean;
+  // Solo para productos empacados: que paquete(s) comprar (ej. "1 ×
+  // Queso Panela Lala 400 g") y para cuantos dias le alcanza esa compra
+  // dentro de ESTA ventana (semana/quincena/mes que se esta mostrando).
+  paqueteDisplay: string | null;
+  diasCobertura: number | null;
+  // Se llena despues de calcularMandado, al cruzar con compras_mandado:
+  // si el paciente ya marco "ya lo compré" y la cobertura sigue vigente,
+  // este producto se mueve a MandadoCalculado.cubiertos en vez de
+  // aparecer en la lista de pendientes por comprar.
+  yaComprado?: boolean;
+  cubreHasta?: string | null;
 }
 
 export interface ResumenTiendas {
@@ -86,7 +157,17 @@ export interface MandadoCalculado {
   productos: ProductoMandadoCalculado[];
   costoTotal: number;
   resumenTiendas: ResumenTiendas;
+  // Productos que el paciente/terapeuta ya marcaron "ya lo compré" y cuya
+  // cobertura todavía alcanza para esta ventana -- no cuentan en
+  // costoTotal/resumenTiendas, se muestran aparte como "ya tienes esto".
+  cubiertos: ProductoMandadoCalculado[];
 }
+
+// Compra vigente de un producto (palabra_clave -> hasta cuando alcanza),
+// tal como se guarda en la tabla compras_mandado al picarle "ya lo
+// compré". Se le pasa a calcularMandado para que no vuelva a pedir algo
+// que ya esta cubierto.
+export type ComprasVigentes = Map<string, { cubreHasta: string }>;
 
 function redondear(n: number) {
   return Math.round(n * 100) / 100;
@@ -162,7 +243,14 @@ function analizarClausula(
 
 export function calcularMandado(
   comidas: ComidaParaMandado[],
-  catalogo: ProductoCompraCatalogo[]
+  catalogo: ProductoCompraCatalogo[],
+  // Cuantos dias abarca esta ventana (7 = semana, 15 = quincena, 30 =
+  // mes). Se usa solo para productos empacados, para calcular "te
+  // alcanza para X días" a partir de cuanto se compró vs. cuanto se
+  // consume por día en esta dieta. Por compatibilidad con llamadas
+  // viejas, si no se manda se asume 30 (mes completo).
+  diasVentana: number = 30,
+  comprasVigentes?: ComprasVigentes
 ): MandadoCalculado {
   const totalesGramos = new Map<string, number>();
   const algunaAproximada = new Map<string, boolean>();
@@ -192,24 +280,49 @@ export function calcularMandado(
   }
 
   const productos: ProductoMandadoCalculado[] = [];
+  const cubiertos: ProductoMandadoCalculado[] = [];
+
   for (const p of catalogo) {
     const totalGramos = totalesGramos.get(p.palabra_clave);
     if (!totalGramos || totalGramos <= 0) continue;
 
-    const gramosPorPresentacion = p.gramos_por_presentacion ?? 1000;
-    const factor = totalGramos / gramosPorPresentacion;
-    const costoTotal = redondear(factor * p.costo_estimado_mxn);
-
+    let costoTotal: number;
     const costoPorTienda: Record<string, number> = {};
-    for (const tienda of TIENDAS) {
-      const multiplicador =
-        MULTIPLICADOR_TIENDA_POR_CATEGORIA[p.categoria]?.[tienda] ??
-        MULTIPLICADOR_TIENDA_POR_CATEGORIA.otro[tienda];
-      const precioBase = p.precios_tienda?.[tienda] ?? redondear(p.costo_estimado_mxn * multiplicador);
-      costoPorTienda[tienda] = redondear(factor * precioBase);
+    let cantidadDisplay: string;
+    let paqueteDisplay: string | null = null;
+    let diasCobertura: number | null = null;
+
+    if (p.es_empacado) {
+      // Producto empacado (tamaño fijo): se compran paquetes completos,
+      // nunca una fraccion. El precio es el del/los paquete(s) real(es),
+      // no un prorrateo por gramo.
+      const elegido = elegirPaquete(totalGramos, p);
+      costoTotal = elegido.costoTotal;
+      paqueteDisplay = `Comprar: ${elegido.etiqueta}`;
+      diasCobertura = Math.max(1, Math.round(elegido.gramosComprados / (totalGramos / diasVentana)));
+
+      for (const tienda of TIENDAS) {
+        const multiplicador =
+          MULTIPLICADOR_TIENDA_POR_CATEGORIA[p.categoria]?.[tienda] ??
+          MULTIPLICADOR_TIENDA_POR_CATEGORIA.otro[tienda];
+        costoPorTienda[tienda] = redondear(costoTotal * multiplicador);
+      }
+    } else {
+      // Producto suelto/por peso (fruta, verdura, carne de mostrador):
+      // se sigue calculando por el peso exacto, como antes.
+      const gramosPorPresentacion = p.gramos_por_presentacion ?? 1000;
+      const factor = totalGramos / gramosPorPresentacion;
+      costoTotal = redondear(factor * p.costo_estimado_mxn);
+
+      for (const tienda of TIENDAS) {
+        const multiplicador =
+          MULTIPLICADOR_TIENDA_POR_CATEGORIA[p.categoria]?.[tienda] ??
+          MULTIPLICADOR_TIENDA_POR_CATEGORIA.otro[tienda];
+        const precioBase = p.precios_tienda?.[tienda] ?? redondear(p.costo_estimado_mxn * multiplicador);
+        costoPorTienda[tienda] = redondear(factor * precioBase);
+      }
     }
 
-    let cantidadDisplay: string;
     if (p.gramos_por_pieza && p.gramos_por_pieza > 0) {
       const piezas = Math.max(1, Math.round(totalGramos / p.gramos_por_pieza));
       const nombre = p.nombre_pieza ?? "pieza";
@@ -221,8 +334,9 @@ export function calcularMandado(
     }
 
     const marcaReal = marcaRealPorPalabraClave.get(p.palabra_clave);
+    const compraVigente = comprasVigentes?.get(p.palabra_clave);
 
-    productos.push({
+    const producto: ProductoMandadoCalculado = {
       ...p,
       marca_sugerida: marcaReal?.marca ?? p.marca_sugerida,
       imagen_url: marcaReal?.imagen ?? p.imagen_url,
@@ -231,7 +345,17 @@ export function calcularMandado(
       costoTotal,
       costoPorTienda,
       estimadoPorPlatillo: algunaAproximada.get(p.palabra_clave) === true,
-    });
+      paqueteDisplay,
+      diasCobertura,
+      yaComprado: !!compraVigente,
+      cubreHasta: compraVigente?.cubreHasta ?? null,
+    };
+
+    if (compraVigente) {
+      cubiertos.push(producto);
+    } else {
+      productos.push(producto);
+    }
   }
 
   const costoTotal = redondear(productos.reduce((acc, p) => acc + p.costoTotal, 0));
@@ -289,5 +413,6 @@ export function calcularMandado(
       mejorTiendaUnica,
       ahorro,
     },
+    cubiertos,
   };
 }

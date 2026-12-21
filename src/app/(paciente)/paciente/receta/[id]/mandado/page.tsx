@@ -3,7 +3,12 @@ import Link from "next/link";
 import { requireAuth } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { ArrowLeft, ShoppingCart } from "lucide-react";
-import { calcularMandado, type ComidaParaMandado, type ProductoCompraCatalogo } from "@/lib/dieta/mandado-calculo";
+import {
+  calcularMandado,
+  type ComidaParaMandado,
+  type ComprasVigentes,
+  type ProductoCompraCatalogo,
+} from "@/lib/dieta/mandado-calculo";
 import { MandadoClient } from "./MandadoClient";
 
 function sumarDias(fechaISO: string, dias: number) {
@@ -48,7 +53,7 @@ export default async function MiMandadoPage({ params }: { params: Promise<{ id: 
   const { data: catalogoRaw } = await supabase
     .from("productos_compra")
     .select(
-      "id, palabra_clave, nombre_generico, marca_sugerida, tienda_sugerida, presentacion, costo_estimado_mxn, categoria, imagen_url, gramos_por_presentacion, gramos_por_pieza, nombre_pieza, precios_tienda"
+      "id, palabra_clave, nombre_generico, marca_sugerida, tienda_sugerida, presentacion, costo_estimado_mxn, categoria, imagen_url, gramos_por_presentacion, gramos_por_pieza, nombre_pieza, precios_tienda, es_empacado, presentaciones"
     )
     .eq("activo", true);
 
@@ -56,7 +61,21 @@ export default async function MiMandadoPage({ params }: { params: Promise<{ id: 
     ...p,
     costo_estimado_mxn: Number(p.costo_estimado_mxn),
     precios_tienda: (p.precios_tienda as Record<string, number> | null) ?? null,
+    presentaciones:
+      (p.presentaciones as { gramos: number; precio: number; nombre: string }[] | null) ?? null,
   }));
+
+  // Compras que el paciente ya marco "ya lo compré" y siguen vigentes
+  // (todavia le alcanza), para no volver a pedirlas en este mandado.
+  const { data: comprasRaw } = await supabase
+    .from("compras_mandado")
+    .select("palabra_clave, cubre_hasta")
+    .eq("patient_id", user.id)
+    .gte("cubre_hasta", hoyISO());
+
+  const comprasVigentes: ComprasVigentes = new Map(
+    (comprasRaw ?? []).map((c) => [c.palabra_clave, { cubreHasta: c.cubre_hasta as string }])
+  );
 
   const comidas: ComidaParaMandado[] = (comidasRaw ?? []).map((c) => {
     const producto = Array.isArray(c.productos_dieta) ? c.productos_dieta[0] : c.productos_dieta;
@@ -86,15 +105,21 @@ export default async function MiMandadoPage({ params }: { params: Promise<{ id: 
   const datos = {
     semana: calcularMandado(
       comidas.filter((c) => c.fecha >= inicioVentana && c.fecha < sumarDias(inicioVentana, 7)),
-      catalogo
+      catalogo,
+      7,
+      comprasVigentes
     ),
     quincena: calcularMandado(
       comidas.filter((c) => c.fecha >= inicioVentana && c.fecha < sumarDias(inicioVentana, 15)),
-      catalogo
+      catalogo,
+      15,
+      comprasVigentes
     ),
     mes: calcularMandado(
       comidas.filter((c) => c.fecha >= inicioVentana && c.fecha < sumarDias(inicioVentana, 30)),
-      catalogo
+      catalogo,
+      30,
+      comprasVigentes
     ),
   };
 
@@ -118,7 +143,7 @@ export default async function MiMandadoPage({ params }: { params: Promise<{ id: 
           Lo que necesitas comprar según tu plan, con marca, tienda y costo sugeridos.
         </p>
 
-        <MandadoClient datos={datos} />
+        <MandadoClient datos={datos} recetaId={id} />
       </div>
     </div>
   );
