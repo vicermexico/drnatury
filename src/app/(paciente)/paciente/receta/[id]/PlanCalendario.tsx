@@ -315,26 +315,32 @@ export function PlanCalendario({
                   {tieneProducto ? (
                     c.producto_preparacion ? (
                       <div>
-                        <p className="font-medium text-sm text-slate-800 mb-1">
-                          {c.producto_nombre}
-                        </p>
-                        {c.producto_ingredientes && (
+                        {(c.cantidad_texto ?? c.producto_ingredientes) && (
                           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 mb-2">
                             <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 uppercase tracking-wide mb-1">
                               <Leaf className="w-3.5 h-3.5" /> Lo que puedes consumir
                             </p>
-                            <p className="text-sm text-emerald-900">{c.producto_ingredientes}</p>
+                            <p className="text-sm text-emerald-900">
+                              {c.cantidad_texto ?? c.producto_ingredientes}
+                            </p>
                           </div>
                         )}
                         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
                           <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 uppercase tracking-wide mb-1">
                             <UtensilsCrossed className="w-3.5 h-3.5" /> Receta recomendada
                           </p>
+                          {c.producto_nombre && (
+                            <p className="text-sm font-semibold text-amber-900 mb-1">
+                              {c.producto_nombre}
+                            </p>
+                          )}
+                          {c.producto_ingredientes && (
+                            <p className="text-sm text-amber-800 mb-1.5">
+                              {c.producto_ingredientes}
+                            </p>
+                          )}
                           <p className="text-sm text-amber-900">{c.producto_preparacion}</p>
                         </div>
-                        {c.cantidad_texto && (
-                          <p className="text-xs text-slate-400 mt-2">{c.cantidad_texto}</p>
-                        )}
                         <NutricionBadges comida={c} />
                       </div>
                     ) : (
