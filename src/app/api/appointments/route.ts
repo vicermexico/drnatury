@@ -6,6 +6,7 @@ import { sendPushNotification } from "@/lib/push/send";
 import { formatCSTDate, formatCSTTime } from "@/lib/appointments/availability";
 import { checkRateLimit } from "@/lib/rate-limit";
 import type { TemplateKey } from "@/lib/whatsapp/templates";
+import { createGoogleCalendarEvent } from "@/lib/calendar/google-events";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -183,6 +184,47 @@ export async function POST(request: NextRequest) {
         console.error("Error enviando push notification a terapeuta:", pushErr);
       }
     }
+
+    // Evento en el Google Calendar de Master — ahora TODAS las citas se
+    // sincronizan aqui (antes solo pasaba con "agendar rapido" y el chat
+    // publico), sin importar quien la agende: MASTER, TERAPEUTA,
+    // ASISTENTE o el propio paciente desde la app. Best-effort: si Google
+    // no esta conectado o falla, la cita ya quedo agendada bien en
+    // DrNatury de todas formas (igual que el patron ya usado en
+    // /api/quick/book y crearCitaRapida).
+    try {
+      const esDomicilio = modalidad === "DOMICILIO";
+      const location = esDomicilio
+        ? (domicilio_direccion || "A domicilio")
+        : (branch?.address || branch?.name || "Consultorio");
+
+      const summaryPartes = [svc?.name ?? "Cita"];
+      if (therapist?.name) summaryPartes.push(`- ${therapist.name}`);
+      summaryPartes.push(`- ${patient?.name ?? "Paciente"}`);
+
+      // El link de seguimiento (la pagina de la cita) va junto al nombre,
+      // igual que en "agendar rapido" -- con un toque desde el Calendar
+      // del celular se abre la cita completa (confirmar/cancelar, y el
+      // dia de la consulta el boton de WhatsApp si hay telefono).
+      const descripcionPartes = [`${patient?.name ?? "Paciente"} — ${confirmUrl}`];
+      if (patient?.phone) descripcionPartes.push(`Tel: ${patient.phone}`);
+      if (therapist?.name) descripcionPartes.push(`Terapeuta: ${therapist.name}`);
+      descripcionPartes.push(`Servicio: ${svc?.name ?? ""}`);
+
+      const { id: googleEventId } = await createGoogleCalendarEvent({
+        summary: summaryPartes.join(" "),
+        description: descripcionPartes.join("\n"),
+        location,
+        startISO: apptData.starts_at as string,
+        endISO: apptData.ends_at as string,
+        colorId: esDomicilio ? "5" : undefined,
+      });
+      if (googleEventId) {
+        await admin.from("appointments").update({ google_event_id: googleEventId }).eq("id", appointmentId);
+      }
+    } catch (calendarErr) {
+      console.error("Error creando evento en Google Calendar:", calendarErr);
+    }
   }
 
   return NextResponse.json(
@@ -197,7 +239,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-
-
-
-
