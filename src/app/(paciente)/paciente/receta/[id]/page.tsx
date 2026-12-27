@@ -18,7 +18,7 @@ export default async function RecetaDetallePage({
   const { data: receta } = await supabase
     .from("recetas")
     .select(
-      "id, patient_id, fecha_inicio_dieta, padecimientos, nutrientes, observaciones, objetivo_peso, nivel_actividad, calorias_objetivo_dia, peso_kg"
+      "id, patient_id, patient_name, fecha_inicio_dieta, padecimientos, nutrientes, observaciones, objetivo_peso, nivel_actividad, calorias_objetivo_dia, peso_kg"
     )
     .eq("id", id)
     .single();
@@ -52,7 +52,9 @@ export default async function RecetaDetallePage({
     <div className="min-h-screen bg-slate-50">
       <div className="p-4 max-w-2xl mx-auto">
         <div className="flex items-start justify-between mb-1">
-          <h1 className="text-xl font-semibold text-slate-900">Mi dieta de 30 días</h1>
+          <h1 className="text-xl font-semibold text-slate-900">
+            Mi dieta de 30 días{receta.patient_name ? ` de ${receta.patient_name}` : ""}
+          </h1>
           <Link
             href={`/paciente/receta/${receta.id}/mandado`}
             className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 text-white text-xs font-medium px-3 py-1.5 shrink-0 ml-3 hover:bg-emerald-700"
