@@ -23,7 +23,7 @@ export default async function PacienteRecetasPage() {
 
   const { data: recetas } = await supabase
     .from("recetas")
-    .select("id, created_at, fecha_inicio_dieta, padecimientos, nutrientes")
+    .select("id, created_at, fecha_inicio_dieta, padecimientos, nutrientes, patient_name")
     .eq("patient_id", user.id)
     .order("created_at", { ascending: false });
 
@@ -53,6 +53,7 @@ export default async function PacienteRecetasPage() {
                 <div>
                   <p className="font-semibold text-green-900">
                     {idx === 0 ? "🌿 Dieta actual" : "📋 Dieta anterior"}
+                    {r.patient_name ? ` de ${r.patient_name}` : ""}
                   </p>
                   {rangoTexto && (
                     <p className="text-sm text-green-700 mt-1">{rangoTexto}</p>

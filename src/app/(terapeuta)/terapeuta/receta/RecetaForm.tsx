@@ -463,6 +463,13 @@ export function RecetaForm({
   const [paciente, setPaciente] = useState<PacienteOpcion | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Nombre de la persona para la que es esta dieta en especifico. Varias
+  // personas pueden compartir un solo celular/cuenta (ej. mama y 2 hijos),
+  // asi que este nombre puede ser distinto al de la cuenta del paciente
+  // (paciente.name) -- por default se precarga igual, pero la terapeuta lo
+  // puede cambiar antes de guardar.
+  const [nombreDieta, setNombreDieta] = useState("");
+
   const [mostrarRegistro, setMostrarRegistro] = useState(false);
   const [nuevoNombre, setNuevoNombre] = useState("");
   const [nuevoTelefono, setNuevoTelefono] = useState("");
@@ -573,6 +580,13 @@ export function RecetaForm({
     };
   }, [busqueda, paciente]);
 
+  // Cada vez que se selecciona/registra un paciente, se precarga el nombre
+  // de la dieta con el nombre de la cuenta -- la terapeuta lo puede cambiar
+  // despues si la dieta es para otra persona que comparte ese celular.
+  useEffect(() => {
+    setNombreDieta(paciente?.name ?? "");
+  }, [paciente]);
+
   function abrirRegistro() {
     setErrorRegistro(null);
     setNuevoNombre(busqueda.trim());
@@ -638,6 +652,10 @@ export function RecetaForm({
       setErrorMsg("Selecciona un paciente de la lista de búsqueda.");
       return;
     }
+    if (!nombreDieta.trim()) {
+      setErrorMsg("Escribe el nombre de la persona para la que es esta dieta.");
+      return;
+    }
     if (
       padecimientosPrioridadSel.size === 0 &&
       padecimientosTendenciaSel.size === 0 &&
@@ -655,7 +673,7 @@ export function RecetaForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           patient_id: paciente.id,
-          patient_name: paciente.name,
+          patient_name: nombreDieta.trim(),
           patient_phone: paciente.phone ?? "",
           fecha_nacimiento: paciente.birth_date,
           estatura_cm: estaturaCm ? Number(estaturaCm) : null,
@@ -729,7 +747,26 @@ export function RecetaForm({
               Cambiar
             </button>
           </div>
-        ) : (
+        ) : null}
+        {paciente && (
+          <div className="mt-3">
+            <label className="block text-sm font-medium mb-1">
+              ¿Para quién es esta dieta?
+            </label>
+            <input
+              className="w-full rounded-md border p-2"
+              placeholder="Nombre de la persona"
+              value={nombreDieta}
+              onChange={(e) => setNombreDieta(e.target.value)}
+            />
+            <p className="text-xs text-gray-500 mt-1">
+              Si en este celular agendan varias personas (ej. mamá e hijos), escribe
+              aquí el nombre de la persona para la que es esta dieta en específico —
+              así en su app sale claro de quién es cada receta.
+            </p>
+          </div>
+        )}
+        {!paciente && (
           <div className="relative">
             <input
               className="w-full rounded-md border p-2"
