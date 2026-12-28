@@ -37,8 +37,9 @@ const GROUPS: NavGroup[] = [
     label: "Marketing y Ventas",
     icon: "📣",
     items: [
-      { href: "/master/whatsapp-citas",     label: "WhatsApp Citas",        icon: "💬" },
-      { href: "/master/asistente-whatsapp", label: "Asistente WhatsApp",    icon: "🤖" },
+      { href: "/master/whatsapp-citas",     label: "WhatsApp Citas",            icon: "💬" },
+      { href: "/master/asistente-whatsapp", label: "Asistente Chat DrNatury",    icon: "🤖" },
+      { href: "/master/whatsapp-api",       label: "Asistente WhatsApp",         icon: "📲" },
     ],
   },
 ];
